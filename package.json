@@ -1,0 +1,11 @@
+{
+  "name": "mtcs-command-center",
+  "version": "0.1.0",
+  "private": true,
+  "description": "",
+  "scripts": {
+    "serve": "node tools/server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0b111a" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./styles.css" />
+  <title>MTCS — Command Center</title>
+</head>
+<body>
+  <main id="vaultScreen" class="vault-screen">
+    <div class="vault-card">
+      <div class="brand-mark" aria-hidden="true">M</div>
+      <p class="eyebrow">MTCS</p>
+      <h1>MTCS Command Center</h1>
+      <p class="subtext">Your assignments. One place. Less to remember.</p>
+      <div id="vaultMessage" class="notice muted">An offline-first starter. No email or client accounts are connected.</div>
+      <form id="vaultForm">
+        <label for="vaultPass">Vault passphrase</label>
+        <input id="vaultPass" type="password" autocomplete="off" minlength="10" required placeholder="Enter your private passphrase" />
+        <div id="confirmWrap">
+          <label for="vaultConfirm">Confirm passphrase</label>
+          <input id="vaultConfirm" type="password" autocomplete="off" minlength="10" placeholder="Repeat passphrase" />
+        </div>
+        <button id="vaultSubmit" class="button primary wide" type="submit">Create private vault</button>
+      </form>
+      <p class="fineprint">Your case metadata is encrypted locally using a passphrase. This early version has no automatic sync or password recovery. Keep an encrypted backup.</p>
+    </div>
+  </main>
+
+  <div id="appShell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark small" aria-hidden="true">M</div>
+        <div><strong>MTCS</strong><small>COMMAND CENTER</small></div>
+      </div>
+      <p class="side-caption">WORKSPACE</p>
+      <nav id="nav" aria-label="Main navigation">
+        <button data-view="dashboard" class="nav-item active"><span aria-hidden="true">▦</span> Overview</button>
+        <button data-view="cases" class="nav-item"><span aria-hidden="true">▤</span> Assignments</button>
+        <button data-view="batches" class="nav-item"><span aria-hidden="true">▧</span> Detainer batches</button>
+        <button data-view="clients" class="nav-item"><span aria-hidden="true">◫</span> Clients & portals</button>
+        <button data-view="settings" class="nav-item"><span aria-hidden="true">⚙</span> Security & backup</button>
+      </nav>
+      <div class="side-footer"><span class="status-dot"></span> Local-only vault <small>v0.1.0 · Starter</small></div>
+    </aside>
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-title"><p class="eyebrow">FIELD OPERATIONS</p><h1 id="pageTitle">Overview</h1></div>
+        <div class="header-actions"><span class="local-pill">● Offline ready</span><button id="lockNow" class="button subtle" type="button">Lock</button><button id="newCaseTop" class="button primary" type="button">+ New case</button></div>
+      </header>
+      <div class="content-wrap"><section id="content" aria-live="polite"></section></div>
+      <nav id="bottomNav" class="bottom-nav" aria-label="Mobile navigation">
+        <button data-view="dashboard" class="active"><span>▦</span>Home</button>
+        <button data-view="cases"><span>▤</span>Cases</button>
+        <button data-view="batches"><span>▧</span>Batches</button>
+        <button data-view="clients"><span>◫</span>Clients</button>
+        <button data-view="settings"><span>⚙</span>More</button>
+      </nav>
+    </div>
+  </div>
+  <div id="dialogOverlay" class="dialog-overlay hidden" role="presentation">
+    <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
+      <div class="dialog-heading"><h2 id="dialogTitle">Edit</h2><button id="closeDialog" class="icon-button" aria-label="Close dialog">✕</button></div>
+      <div id="dialogBody"></div>
+    </section>
+  </div>
+  <div id="toast" class="toast hidden" role="status"></div>
+  <input id="restoreFile" class="hidden" type="file" accept=".json,application/json" />
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

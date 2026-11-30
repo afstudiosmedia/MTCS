@@ -184,8 +184,12 @@ final class OfflineOcr {
         if(bounds==null||bounds.length()!=4)throw new IOException("Choose a field region first.");
         float[] b=new float[4];for(int i=0;i<4;i++){double value=bounds.getDouble(i);if(!Double.isFinite(value))throw new IOException("Invalid field region.");b[i]=(float)Math.max(0,Math.min(1000,value));}
         if(b[2]<=b[0]||b[3]<=b[1])throw new IOException("Choose a readable field region.");
+        if(rotation!=0&&rotation!=90&&rotation!=180&&rotation!=270)throw new IOException("Invalid page orientation.");
         Bitmap image=null;
-        if(isPdf(store,id)&&rotation==0){
+        // All selection coordinates refer to the original preview. Crop first,
+        // then rotate that crop for OCR; never reinterpret an original-page box
+        // as coordinates on a rotated whole page.
+        if(isPdf(store,id)){
             try(ParcelFileDescriptor descriptor=store.descriptor(id);PdfRenderer renderer=new PdfRenderer(descriptor);PdfRenderer.Page page=renderer.openPage(number-1)){
                 float left=b[0]*page.getWidth()/1000,top=b[1]*page.getHeight()/1000,w=(b[2]-b[0])*page.getWidth()/1000,h=(b[3]-b[1])*page.getHeight()/1000;
                 float scale=Math.min(3200/Math.max(w,h),(float)Math.sqrt(8_000_000/(w*h)));
@@ -193,14 +197,14 @@ final class OfflineOcr {
                 Matrix matrix=new Matrix();matrix.setScale(scale,scale);matrix.postTranslate(-left*scale,-top*scale);page.render(image,null,matrix,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
             }
         }else{
-            Bitmap original;if(isPdf(store,id)){try(ParcelFileDescriptor descriptor=store.descriptor(id);PdfRenderer renderer=new PdfRenderer(descriptor)){original=render(renderer,number,3200);}}else original=image(store,id);
+            Bitmap original=image(store,id);
             try{
-                if(rotation!=0){Matrix matrix=new Matrix();matrix.setRotate(rotation);Bitmap rotated=Bitmap.createBitmap(original,0,0,original.getWidth(),original.getHeight(),matrix,true);if(rotated!=original)original.recycle();original=rotated;}
                 int left=Math.min(original.getWidth()-1,(int)(b[0]*original.getWidth()/1000)),top=Math.min(original.getHeight()-1,(int)(b[1]*original.getHeight()/1000));
                 image=Bitmap.createBitmap(original,left,top,Math.max(1,Math.min(original.getWidth()-left,(int)Math.ceil((b[2]-b[0])*original.getWidth()/1000))),Math.max(1,Math.min(original.getHeight()-top,(int)Math.ceil((b[3]-b[1])*original.getHeight()/1000))));
                 if(image==original)original=null;
             }finally{if(original!=null)original.recycle();}
         }
+        if(rotation!=0){Matrix matrix=new Matrix();matrix.setRotate(rotation);Bitmap rotated=Bitmap.createBitmap(image,0,0,image.getWidth(),image.getHeight(),matrix,true);if(rotated!=image)image.recycle();image=rotated;}
         TextRecognizer recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         try(ByteArrayOutputStream out=new ByteArrayOutputStream()){
             Text result=awaitRecognition(recognizer.process(InputImage.fromBitmap(image,0)),image,number,cancelled);

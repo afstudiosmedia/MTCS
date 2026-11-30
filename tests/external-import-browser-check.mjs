@@ -1,18 +1,19 @@
 /** Simulated Android bridge: exercises lock gating and the actual import/review UI. */
 import assert from 'node:assert/strict';
+import {previewImage} from './field-preview.mjs';
 import {readFile,mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const origin='https://appassets.androidplatform.net',web=join(import.meta.dirname,'../web'),profile=await mkdtemp(join(tmpdir(),'mtcs-share-ui-'));
-const browser=await chromium.launchPersistentContext(profile,{executablePath:process.env.MTCS_CHROME,serviceWorkers:'block',headless:true});
+const browser=await chromium.launchPersistentContext(profile,{executablePath:process.env.MTCS_CHROME,serviceWorkers:'block',headless:true,hasTouch:true});
 try{
  await browser.route(origin+'/**',async route=>{
   const name=new URL(route.request().url()).pathname.split('/').pop();
   try{await route.fulfill({body:await readFile(join(web,name)),contentType:name.endsWith('html')?'text/html':name.endsWith('css')?'text/css':/\.(mjs|js)$/.test(name)?'text/javascript':'image/png'});}catch{await route.fulfill({status:404});}
  });
- await browser.addInitScript(()=>{
+ await browser.addInitScript(({previewImage})=>{
   window.nativeTest={requests:[],incoming:['one'],jobs:[],unlocked:false};
   window.addEventListener('load',()=>{
    const channel=new MessageChannel(),state=window.nativeTest;
@@ -44,7 +45,8 @@ try{
       if(request.query.startsWith('Slow'))await new Promise(resolve=>setTimeout(resolve,1000));
       result={status:'available',suggestions:[request.query.startsWith('Slow')?'999 Stale Road, Demo Town, TN 11111':'789 Example Road, Demo Town, TN 11111']};break;
      }
-     case'intake-read-field':result={text:'123 Example Lane, Demo Town, TN 11111',image:'AA=='};break;
+     case'intake-preview':result={image:previewImage};break;
+     case'intake-read-field':if(state.slowNextField){state.slowNextField=false;await new Promise(resolve=>setTimeout(resolve,650));}result={text:({county:'FICTIONAL',party:'Morgan Fictional',plaintiff:'Morgan Fictional',address:'123 Example Lane, Demo Town, TN 11111'})[request.field]||request.field,image:previewImage};break;
      case'intake-jobs':result={jobs:state.jobs};break;
      case'intake-job':result=state.jobs.find(job=>job.id===request.id);break;
      case'intake-save-job':result=state.jobs.find(job=>job.id===request.id);Object.assign(result,{state:request.state,reviewRows:request.reviewRows,reviewConfig:request.reviewConfig});break;
@@ -53,7 +55,7 @@ try{
    };
    window.postMessage('mtcs-backup-channel',origin,[channel.port2]);
   });
- });
+ },{previewImage});
  const page=await browser.newPage();page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',dialog=>dialog.accept());
  await page.goto(origin+'/assets/index.html');await page.locator('#externalUnlockNotice').waitFor({state:'visible'});
  assert.equal(await page.evaluate(()=>window.nativeTest.requests.some(r=>r.operation==='intake-external-import'||r.operation==='intake-unlock')),false);
@@ -110,8 +112,31 @@ try{
  assert.equal(await page.locator('#native-mode').inputValue(),'single');assert.equal(await page.locator('[name="1-party"]').inputValue(),'Morgan Fictional');
  assert.equal(await page.locator('[name="1-captionDefendant"]').inputValue(),'Alex Example');assert.equal(await page.locator('[name="1-caseNumber"]').inputValue(),'55-DR-2020-001234.02');
  assert((await page.locator('#native-pair-summary').textContent()).includes('55-DR-2020-001234.01'));
- await page.locator('[name="1-retry-field"]').selectOption('address');await page.getByRole('button',{name:'Read field at higher detail',exact:true}).first().click();await page.locator('[name="1-field-read-text"]').waitFor();assert.equal(await page.evaluate(()=>window.nativeTest.requests.find(request=>request.operation==='intake-read-field').page),2);await page.getByRole('button',{name:'Use corrected field text',exact:true}).click();assert.equal(await page.locator('[name="1-address"]').inputValue(),'123 Example Lane, Demo Town, TN 11111');
+ const fieldValues={county:'FICTIONAL',party:'Morgan Fictional',plaintiff:'Morgan Fictional',address:'123 Example Lane, Demo Town, TN 11111'};
+ const selections={county:[.1,.08,.45,.14],party:[.1,.25,.55,.3],plaintiff:[.1,.17,.5,.22],address:[.1,.32,.75,.4]};
+ for(const [key,value]of Object.entries(fieldValues)){
+  const before=await page.evaluate(()=>window.nativeTest.requests.filter(request=>request.operation==='intake-read-field').length);
+  await page.locator('[name="1-retry-field"]').selectOption(key);await page.getByRole('button',{name:'Read field at higher detail',exact:true}).first().click();
+  await page.waitForFunction(()=>document.querySelector('#field-read-1 .field-crop-stage img')?.naturalWidth>0);
+  assert.equal(await page.locator('[name="1-crop-page"]').inputValue(),'2');assert.equal(await page.getByRole('button',{name:'Read selected area',exact:true}).isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.nativeTest.requests.filter(request=>request.operation==='intake-read-field').length),before,'Opening an unknown field must not reread a shared header.');
+  await page.getByRole('button',{name:'Select area on image',exact:true}).click();
+  const image=await page.locator('#field-read-1 .field-crop-stage img').boundingBox(),box=selections[key];
+  await page.mouse.move(image.x+box[0]*image.width,image.y+box[1]*image.height);await page.mouse.down();await page.mouse.move(image.x+box[2]*image.width,image.y+box[3]*image.height,{steps:4});await page.mouse.up();
+  await page.getByRole('button',{name:'Read selected area',exact:true}).click();await page.locator('[name="1-field-read-text"]').waitFor();assert.equal(await page.locator('[name="1-field-read-text"]').inputValue(),value);
+  const request=await page.evaluate(()=>window.nativeTest.requests.filter(request=>request.operation==='intake-read-field').at(-1));assert.equal(request.field,key);assert.equal(request.page,2);assert(Math.abs(request.box[1]-box[1]*1000)<3);
+  await page.getByRole('button',{name:'Use corrected field text',exact:true}).click();assert.equal(await page.locator(`[name="1-${key}"]`).inputValue(),value);
+ }
+ const requests=await page.evaluate(()=>window.nativeTest.requests.filter(request=>request.operation==='intake-read-field'));assert.equal(new Set(requests.map(request=>JSON.stringify(request.box))).size,4);
+ // A late address response cannot replace a newly selected recipient response.
+ await page.evaluate(()=>window.nativeTest.slowNextField=true);await page.getByRole('button',{name:'Read selected area',exact:true}).click();await page.waitForFunction(()=>window.nativeTest.requests.filter(request=>request.operation==='intake-read-field').length===5);
+ await page.locator('[name="1-retry-field"]').selectOption('party');await page.getByRole('button',{name:'Read field at higher detail',exact:true}).first().click();await page.waitForFunction(()=>document.querySelector('#field-read-1 .field-crop-stage img')?.naturalWidth>0);await page.getByRole('button',{name:'Read selected area',exact:true}).click();await page.locator('[name="1-field-read-text"]').waitFor();assert.equal(await page.locator('[name="1-field-read-text"]').inputValue(),'Morgan Fictional');
+ await page.waitForTimeout(700);assert.equal(await page.locator('[name="1-field-read-text"]').inputValue(),'Morgan Fictional');
 
+ await page.setViewportSize({width:390,height:844});await page.locator('[name="1-retry-field"]').selectOption('court');await page.getByRole('button',{name:'Read field at higher detail',exact:true}).first().click();await page.waitForFunction(()=>document.querySelector('#field-read-1 .field-crop-stage img')?.naturalWidth>0);await page.getByRole('button',{name:'Select area on image',exact:true}).click();
+ const touchImage=await page.locator('#field-read-1 .field-crop-stage img').boundingBox(),cdp=await browser.newCDPSession(page);
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:touchImage.x+touchImage.width*.15,y:touchImage.y+touchImage.height*.05}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:touchImage.x+touchImage.width*.9,y:touchImage.y+touchImage.height*.12}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ await page.getByRole('button',{name:'Read selected area',exact:true}).click();await page.locator('[name="1-field-read-text"]').waitFor();const touchRequest=await page.evaluate(()=>window.nativeTest.requests.filter(request=>request.operation==='intake-read-field').at(-1));assert.equal(touchRequest.field,'court');assert(Math.abs(touchRequest.box[0]-150)<3);assert(Math.abs(touchRequest.box[3]-120)<3);await cdp.detach();await page.setViewportSize({width:1280,height:720});
  await page.locator('#native-client').selectOption({index:1});await page.locator('#native-verified').check();await page.getByRole('button',{name:'Save reviewed assignment'}).click();await page.getByText('1 reviewed case saved.').waitFor();
  await page.locator('#closeDialog').click();await page.getByRole('searchbox').fill('55-DR-2020-001234.02');await page.locator('.case-title').click();
  assert((await page.locator('.detail-list').textContent()).includes('Morgan Fictional vs Alex Example'));
@@ -138,6 +163,8 @@ try{
  await page.locator('.case-title').click();await page.getByRole('button',{name:'Saved service documents',exact:true}).click();assert.equal(await page.getByRole('button',{name:'Print or save PDF',exact:true}).isDisabled(),true);await page.getByText(/This draft predates/).waitFor();await page.getByRole('button',{name:'Revise draft',exact:true}).click();assert.match(await page.locator('#fld-method').inputValue(),/Corrected delivery detail/);await page.locator('#closeDialog').click();await page.locator('.case-title').click();await page.getByRole('button',{name:'Saved service documents',exact:true}).click();
  await page.getByRole('button',{name:'Delete draft',exact:true}).click();await page.getByRole('heading',{name:'Case 55-DR-2020-001234.02'}).waitFor();await page.getByRole('button',{name:'Delete attempt',exact:true}).first().click();await page.waitForFunction(()=>document.querySelectorAll('[data-action="edit-attempt"]').length===1);assert.equal(await page.getByRole('button',{name:'Edit attempt',exact:true}).count(),1);
  await page.locator('#closeDialog').click();
+ await page.evaluate(()=>window.nativeTest.share('summons'));await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Review scanned document'}).waitFor();await page.locator('[name="1-retry-field"]').selectOption('party');await page.getByRole('button',{name:'Read field at higher detail',exact:true}).first().click();await page.waitForFunction(()=>document.querySelector('#field-read-1 .field-crop-stage img')?.naturalWidth>0);assert.equal(await page.getByRole('button',{name:'Read selected area',exact:true}).isDisabled(),false);assert(Math.abs(Number(await page.locator('[name="1-crop-top"]').inputValue())-25)<.2);
+ await page.locator('[name="1-crop-page"]').selectOption('1');await page.waitForFunction(()=>document.querySelector('#field-read-1 .field-crop-stage img')?.naturalWidth>0);assert.equal(await page.getByRole('button',{name:'Read selected area',exact:true}).isDisabled(),true);await page.locator('#closeDialog').click();
  await page.evaluate(()=>{window.nativeTest.jobs.push({id:'job-legacy',documentId:'doc-legacy',filename:'fictional-legacy.pdf',state:'ready',pages:[{page:1,text:'SUMMONS\nCourt Case Number: 55-DR-2020-005555.02',engine:'pdf-text'}]});window.nativeTest.share('legacy');});
  await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.waitForFunction(()=>window.nativeTest.requests.some(request=>request.operation==='intake-reprocess'&&request.id==='job-legacy'));
  await page.getByRole('heading',{name:'Review scanned document'}).waitFor();assert.equal(await page.locator('[name="1-party"]').inputValue(),'Jordan Example');assert.equal(await page.locator('[name="1-address"]').inputValue(),'123 Fictional Lane, Demo Town, TN 11111');

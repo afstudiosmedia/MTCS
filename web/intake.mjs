@@ -2,7 +2,7 @@ import { daysUntil } from './model.mjs';
 import { extractPartyFields } from './party-fields.mjs';
 
 const LABELS = {
-  caseNumber: '(?:case|docket|file|civil[ \\t]+action)(?:[ \\t]+(?:number|no\\.?|#))?',
+  caseNumber: '(?:(?:court[ \\t]+)?case|docket|file|civil[ \\t]+action)(?:[ \\t]+(?:number|no\\.?|#))?',
   assignedOn: 'assignment[ \\t]+date|assigned[ \\t]+on|date[ \\t]+assigned',
   deadline: 'service[ \\t]+deadline|serve[ \\t]+by|service[ \\t]+due|deadline',
   documentType: 'document[ \\t]+type|documents',

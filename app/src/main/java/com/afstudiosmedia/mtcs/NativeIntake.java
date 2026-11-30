@@ -281,6 +281,14 @@ final class NativeIntake implements AutoCloseable {
                         summary.put("completed",job.getJSONArray("pages").length());rows.put(summary);
                     }value.put("jobs",rows);}
                     case "intake-job" -> value=store.readJson(request.getString("id"));
+                    case "intake-delete-job" -> {
+                        String jobId=request.getString("id"),documentId=request.getString("documentId");
+                        if(!jobId.startsWith("job-")||!documentId.startsWith("doc-"))throw new IOException("Invalid document identity.");
+                        if(store.exists(jobId)&&!store.readJson(jobId).getString("documentId").equals(documentId))throw new IOException("Document identity changed. Reopen the document list.");
+                        boolean shared=false;for(String other:store.jobs())if(!other.equals(jobId)&&store.readJson(other).optString("documentId").equals(documentId)){shared=true;break;}
+                        store.delete(jobId);if(!shared)store.delete(documentId);
+                        value.put("deleted",true).put("originalRetained",shared);
+                    }
                     case "intake-process", "intake-reprocess" -> {
                         cancelled=false;JSONObject job=store.readJson(request.getString("id"));job.put("state","processing").remove("error");
                         if(op.equals("intake-reprocess")){job.put("pages",new JSONArray()).put("ocrEdge",Math.max(1600,Math.min(3200,request.optInt("ocrEdge",3200))));store.writeJson(job.getString("id"),job);}
@@ -296,6 +304,7 @@ final class NativeIntake implements AutoCloseable {
                         JSONObject job=store.readJson(request.getString("id"));job.put("state",request.optString("state","reviewed"));if(request.has("clientId")){if(!job.has("sourceClientId"))job.put("sourceClientId",job.optString("clientId"));job.put("clientId",request.getString("clientId"));}if(request.has("reviewRows"))job.put("reviewRows",request.getJSONArray("reviewRows"));if(request.has("reviewConfig"))job.put("reviewConfig",request.getJSONObject("reviewConfig"));store.writeJson(job.getString("id"),job);value=job;
                     }
                     case "intake-preview" -> value.put("image",OfflineOcr.preview(store,request.getString("documentId"),request.getInt("page")));
+                    case "intake-read-field" -> value=OfflineOcr.readField(store,request.getString("documentId"),request.getInt("page"),request.getJSONArray("box"),request.optInt("rotation"),()->epoch!=generation);
                     case "intake-print" -> {
                         String document=request.getString("documentId");JSONArray pages=request.getJSONArray("pages");
                         activity.runOnUiThread(()->NativePacketPrinter.print(activity,store,document,pages));

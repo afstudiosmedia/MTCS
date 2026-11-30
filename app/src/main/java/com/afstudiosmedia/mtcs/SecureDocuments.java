@@ -147,6 +147,7 @@ final class SecureDocuments implements AutoCloseable {
         }
         public void close()throws IOException{if(plaintext!=null)Arrays.fill(plaintext,(byte)0);file.close();}
     }
-    void delete(String id)throws IOException {new AtomicFile(path(id)).delete();}
+    boolean exists(String id)throws IOException{return path(id).exists();}
+    void delete(String id)throws IOException {File file=path(id);new AtomicFile(file).delete();if(file.exists()||new File(file.getPath()+".bak").exists())throw new IOException("Document could not be deleted. Retry from Document Scanner.");}
     @Override public void close(){byte[] previous=key;key=null;if(previous!=null)Arrays.fill(previous,(byte)0);callbacks.quitSafely();}
 }

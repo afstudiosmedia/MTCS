@@ -35,7 +35,7 @@ export function stageDetainerPdf(data, batchId, pdf) {
 export function confirmDetainerReview(data, batchId, rows, now) {
   const batch = data.batches.find(item=>item.id===batchId);
   const { packets, issues } = reconcilePages(rows,batch.expected);
-  const blocked = issues.some(issue=>['unassigned-page','missing-side','duplicate-side','duplicate-page'].includes(issue.kind));
+  const blocked = issues.some(issue=>['unassigned-page','missing-side','duplicate-side','duplicate-page','conflicting-field'].includes(issue.kind));
   if (blocked || !packets.length) throw new Error('Resolve unassigned pages and incomplete or duplicate pairs before creating cases.');
   if (batch.pdf.reviewedAt) throw new Error('This PDF review was already confirmed.');
   const existing = new Map(data.cases.filter(item=>item.batchId===batchId)

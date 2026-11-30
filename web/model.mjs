@@ -88,7 +88,7 @@ export const batchStatus = (batch,data) => {
   const pages=Number(batch.pdfPages)||0;
   const closed=cases.filter(isClosed).length;
   return { actual:cases.length, expected, closed,
-    pageMismatch:pages>0 && expected>0 && pages!==expected*2,
+    pageMismatch:pages>0 && expected>0 && (pages-(batch.nativeIgnoredPages?.length||0))!==expected*2,
     countMismatch:expected>0 && cases.length!==expected,
     progress:cases.length?Math.round(closed/cases.length*100):0 };
 };

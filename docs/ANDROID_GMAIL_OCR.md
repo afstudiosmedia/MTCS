@@ -1,0 +1,94 @@
+# MTCS 0.1.4 alpha — Android Gmail and document intake
+
+This candidate extends the existing 0.1.3 application. Android does not require a Windows app, desktop OAuth client, OCR server, or paid cloud service.
+
+## Google Cloud setup
+
+Use the existing **MTCS** project. Keep Gmail API enabled, the audience **External / Testing**, and the owner's intended Gmail account listed as a test user. Under Google Auth Platform → Data Access, include only `https://www.googleapis.com/auth/gmail.readonly` for this integration.
+
+The Android OAuth client must match:
+
+| Setting | Existing release identity |
+| --- | --- |
+| Package | `com.afstudiosmedia.mtcs` |
+| Signing certificate SHA-1 | `4C:CC:B5:0A:C4:B3:41:BC:5E:19:DC:BD:E0:0A:95:4F:7C:86:3B:30` |
+| Signing certificate SHA-256 | `c24a696ece4ee60999ed5ca43fb6a2b991f642994c0de59dfd987513970a64d0` |
+
+No client secret, downloaded OAuth JSON, refresh token, web client, or desktop client is needed by this native Android flow. Android must have functioning Google Play services for Gmail authorization. Testing-mode consent may need to be renewed. See [Google's Android authorization documentation](https://developer.android.com/identity/authorization).
+
+## Gmail Intake
+
+1. Unlock MTCS and tap **Gmail Intake** on Overview or in **Cases → Scan case**.
+2. Tap **Connect another Google account**. Google's account picker and consent UI authorize read-only Gmail access. MTCS checks Gmail's profile endpoint and displays the actual authorized email address.
+3. Select the assignment label and the correct MTCS client/account. Save the association. An account can be used with different labels by changing this selection for future imports; the captured association on an already imported document is retained.
+4. Tap **Check assignments now**. Review message subjects, senders, plain-text bodies, and document attachment names. **Load more messages** continues pagination in groups of 25.
+5. Import the selected PDF, JPEG, or PNG. A document is staged privately, recognized offline, and held for review. Importing an attachment never creates an active case by itself.
+
+Connections are independent. Separate MTCS client records should represent separate reporting accounts, even when one law office uses several accounts. An already staged attachment cannot silently change clients. Existing case updates require a matching client and case number.
+
+Message ID, attachment ID or MIME part ID, mailbox identity, and original content SHA-256 provide duplicate checks. An exact document already staged elsewhere is rejected and directs the owner to its existing review. Shared originals requiring several different client assignments need explicit manual handling in this alpha.
+
+**Disconnect locally** drops cached tokens and cancels periodic checks for that account. **Revoke Google authorization** additionally calls Google's revoke API. If revocation cannot reach Google, the UI reports that local disconnection succeeded and online revocation remains outstanding. Retry or remove MTCS in [Google account permissions](https://myaccount.google.com/permissions).
+
+A 401 clears the cached token; the next operation requests authorization again. Permission, rate-limit, oversized-response, network, and consent failures are surfaced. Access tokens are held only in native memory. No Gmail writes, sends, deletions, label modifications, or forwarding endpoints exist in this client.
+
+## Offline Document Scanner
+
+Open **Document Scanner**, select a PDF/image, or capture a camera document. Full-resolution Camera2 JPEG capture stays in memory until encryption; the app does not create an unencrypted camera output file. Camera hardware behavior still requires phone verification.
+
+The Latin text model is bundled in the APK. PDFs are rendered one page at a time with Android PdfRenderer; scanned pages and images use ML Kit's local recognizer. EXIF image orientation is applied. Sparse/failed page recognition tries 90°, 180°, and 270° rotations. This is not general deskew or guaranteed handwriting recognition.
+
+Page progress is saved after every completed page. Recognition checks cancellation every second and reports a page-specific timeout after three minutes without a completed result. **Pause processing**, a vault lock, or interruption preserves completed pages. Reopen Document Scanner and choose **Resume / retry OCR**. A process killed during initial source download requires selecting/downloading that source again; completed encrypted imports and page checkpoints remain recoverable.
+
+The review shows recognized text, original-page previews, confidence when supplied by the engine, uncertain pages, and editable case fields. Confidence is an OCR engine score, not a probability that a legal field is correct. Missing information stays blank. The parser recognizes explicit labels and common court captions; unusual layouts need manual correction.
+
+## Detainer batch review
+
+Enter the expected count from the assignment. Each proposed detainer needs exactly one front and one back with the same reviewed case number. Page order alone never creates a pair. Missing sides, repeated scans, duplicate sides, unknown/cover pages, conflicting caption/date fields, out-of-order sides, and count differences are displayed.
+
+Correct page case numbers/sides and fields; explicitly exclude cover sheets, unrelated sheets, and duplicate scans. Recheck page matches. Select the correct client and verify the original. Approve individual validated cases while other exceptions remain, or approve the batch after all exceptions are resolved. Out-of-order matching sides may be approved individually after review. Corrections can be saved for later. Partial approvals remain visible as pending work, and already imported case numbers are disabled on subsequent review.
+
+Original PDFs remain immutable. Cases link their exact original page numbers. **Original document / print packet** displays linked pages and opens Android's print/save-to-PDF dialog for individual packets of up to 10 pages. PDF packets are rasterized print copies; the encrypted source retains its original bytes. Image documents are rendered to printable PDF pages through the same adapter.
+
+## Encryption and capacity
+
+Case metadata retains the existing passphrase-protected AES-GCM/PBKDF2 vault and existing biometric shortcut. A random document key is stored inside that encrypted vault. Originals and OCR job records use authenticated 256 KiB encrypted chunks in private app storage, in a namespace derived from the key. Page rendering reads encrypted chunks through a proxy file descriptor, with no plaintext temporary PDF.
+
+Native limits are 512 MiB per source and 2,000 PDF pages; processing is sequential with bounded rendered bitmap size. OCR metadata is bounded at 8 MiB per job, and a page's text is bounded at 120,000 characters. These are explicit resource limits; a failure preserves the prior checkpoint. The old Windows import limits remain separate. The existing 25 MiB case metadata limit remains because originals now live outside that envelope.
+
+Android **Export encrypted backup** creates a ZIP containing the encrypted vault and encrypted document files, streamed through the document picker. The document archive limit is 4 GiB; private storage availability is also checked. No plaintext legal documents are placed inside the ZIP. The passphrase-protected vault carries the document key so a complete backup is portable to another installation. Existing JSON-only backups remain readable; they do not include native document files.
+
+Restore stages encrypted files privately and verifies the vault passphrase before replacing the case database. Document restoration adds missing encrypted files and preserves newer local copies with the same IDs. If document finalization fails, MTCS reports the failure and the same archive can be retried. A process killed between vault replacement and document finalization may require restoring that archive again; this alpha does not claim a single atomic transaction across WebView storage and the native document directory. Export a complete backup before replacing your current vault.
+
+## Reminders and background checks
+
+Optional Gmail checks use Android JobScheduler, a minimum interval of 15 minutes, network constraints, and encrypted Keystore-protected account/label settings. Only label metadata is checked while the vault is locked. A generic notification directs the owner to unlock and review mail. The first check may notify about existing mail. No mailbox data is downloaded into cases in the background. Android can defer execution; this is not continuous or push monitoring.
+
+**More → Configure work reminders** independently enables unreviewed-document, upcoming-court, service-deadline, unreported-attempt, and incomplete-return reminders. Choose a local reminder hour. These generic reminders repeat while enabled and are recalculated when the vault is open or records change. Android notification permission and system scheduling settings apply. Background account checks stop on local disconnect. No confidential case details appear in lock-screen notification content.
+
+## Build and signing
+
+Use JDK 17, Android SDK 35, and the committed Gradle wrapper. The old standalone javac/aapt build cannot package the new SDK dependencies and is replaced by Gradle.
+
+Set private environment variables `MTCS_KEYSTORE`, `MTCS_KEY_ALIAS` (default `mtcs-release`), and `MTCS_SIGNING_PASSWORD`, then run:
+
+```sh
+./gradlew :app:assembleRelease :app:testReleaseUnitTest
+```
+
+On Windows use `gradlew.bat`, or the updated `tools/build-android.ps1`. Keep all signing material outside the public repository. Compare the produced certificate against the existing release certificate above before installing. `tools/verify-update.py` checks the package, version code, signature, and SHA-256 using Android SDK tools and a known prior APK. A debug-signed build is strictly for a disposable test emulator and cannot update the owner's installation.
+
+Without the original signing key, Gradle produces `app-release-unsigned.apk`. It is a compiled candidate, not an installable update. Do not uninstall or reset the installed application to work around a signing mismatch.
+
+## Validation commands
+
+```sh
+MTCS_PYTHON=python3 npm test
+node tests/browser-check.mjs
+node tests/native-browser-check.mjs
+./gradlew :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
+python3 tools/generate-test-scan.py
+./gradlew :app:connectedDebugAndroidTest
+```
+
+The optional browser checks use Playwright and Chromium. Set `MTCS_CHROME` to the executable when needed. The native bridge browser test explicitly simulates Gmail and OCR responses. The Android instrumentation test uses bundled ML Kit and a raster-only fictional 100-page fixture, pauses after two pages, reopens encrypted state, and resumes. It needs a working Android emulator or test device; preparing or compiling it does not mean it passed. Real Gmail consent, the business mailbox, camera, physical-device biometrics, and update-in-place data preservation require device checks and are reported separately.

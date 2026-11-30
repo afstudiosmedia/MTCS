@@ -47,6 +47,12 @@ export function reconcilePages(pages, expected) {
       if (front.length > 1 || back.length > 1) issues.push({kind:'duplicate-side', caseNumber, pages:pageNumbers});
       continue;
     }
+    const frontRow=pages.find(row=>row.page===front[0]),backRow=pages.find(row=>row.page===back[0]);
+    for(const field of ['party','address','court','county','state','plaintiff','courtDate','deadline','assignedOn']){
+      const a=String(frontRow?.[field]||'').trim().replace(/\s+/g,' ').toLowerCase();
+      const b=String(backRow?.[field]||'').trim().replace(/\s+/g,' ').toLowerCase();
+      if(a&&b&&a!==b)issues.push({kind:'conflicting-field',caseNumber,field,pages:pageNumbers});
+    }
     if (back[0] !== front[0]+1) issues.push({kind:'out-of-order', caseNumber, pages:pageNumbers});
     packets.push({caseNumber,pages:pageNumbers});
   }

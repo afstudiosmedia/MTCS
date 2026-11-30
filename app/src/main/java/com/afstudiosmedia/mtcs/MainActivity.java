@@ -47,7 +47,10 @@ public final class MainActivity extends Activity {
     private PdfPreview pdfPreview;
     private DocumentPrinter documentPrinter;
     private VaultBiometrics biometrics;
+    private NativeIntake nativeIntake;
     private String exportData;
+    private SecureArchive.Staged stagedRestore;
+    private boolean archiveExport;
     private boolean pickerOpen;
     private long requestedReminder;
 
@@ -143,6 +146,7 @@ public final class MainActivity extends Activity {
         }
         setContentView(viewport);
         viewport.requestApplyInsets();
+        nativeIntake = new NativeIntake(this, this::respond);
         documentPrinter = new DocumentPrinter(this, error -> respond("print-error", error));
         if (Build.VERSION.SDK_INT >= 30) biometrics = new VaultBiometrics(this);
         webView.loadUrl(HOME);
@@ -163,6 +167,13 @@ public final class MainActivity extends Activity {
         try {
             JSONObject request = new JSONObject(message);
             String operation = request.getString("operation");
+            if ("restore-documents".equals(operation)) {
+                files.execute(() -> {
+                    try { SecureArchive.commit(this,stagedRestore);stagedRestore=null;runOnUiThread(()->respond("documents-restored","")); }
+                    catch(IOException e){runOnUiThread(()->respond("documents-restore-error",e.getMessage()));}
+                });return;
+            }
+            if (nativeIntake != null && nativeIntake.handle(request)) return;
             if (operation.startsWith("bio-")) { biometricRequest(operation, request); return; }
             if ("intake-document".equals(operation)) {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -198,9 +209,10 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 exportData = encrypted;
+                archiveExport = request.optBoolean("documents", false);
                 Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-                        .putExtra(Intent.EXTRA_TITLE, "MTCS-encrypted-backup.json");
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType(archiveExport?"application/zip":"application/json")
+                        .putExtra(Intent.EXTRA_TITLE, archiveExport?"MTCS-encrypted-complete-backup.zip":"MTCS-encrypted-backup.json");
                 startActivityForResult(intent, EXPORT);
                 pickerOpen = true;
             } else if ("restore".equals(operation)) {
@@ -216,7 +228,7 @@ public final class MainActivity extends Activity {
     }
 
     private void biometricRequest(String operation, JSONObject request) {
-        if (biometrics == null) { respond("bio-status", "unavailable"); return; }
+        if (Build.VERSION.SDK_INT < 30 || biometrics == null) { respond("bio-status", "unavailable"); return; }
         switch (operation) {
             case "bio-status" -> respond("bio-status", biometrics.status());
             case "bio-clear" -> { biometrics.clear(); respond("bio-status", biometrics.status()); }
@@ -233,6 +245,7 @@ public final class MainActivity extends Activity {
     }
 
     private void biometricReply(int ticket, String secret, String error) {
+        if(Build.VERSION.SDK_INT < 30 || biometrics == null)return;
         try {
             respond("bio-result", new JSONObject().put("ticket", ticket)
                     .put("secret", secret).put("error", error).toString());
@@ -259,6 +272,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
+        if (nativeIntake != null) nativeIntake.activityResult(request, result, intent);
         if (request != EXPORT && request != RESTORE && request != INTAKE) return;
         String encrypted = exportData;
         exportData = null;
@@ -294,7 +308,8 @@ public final class MainActivity extends Activity {
                     if (bytes.length > MAX_BACKUP) throw new IOException();
                     try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
                         if (out == null) throw new IOException();
-                        out.write(bytes);
+                        if(archiveExport) SecureArchive.export(this,out,encrypted);
+                        else out.write(bytes);
                     }
                     finishPicker("exported", "");
                 } else {
@@ -307,6 +322,14 @@ public final class MainActivity extends Activity {
     }
 
     private String readBackup(Uri uri) throws IOException {
+        if(stagedRestore!=null){SecureArchive.delete(stagedRestore.root);stagedRestore=null;}
+        try(java.io.BufferedInputStream in=new java.io.BufferedInputStream(getContentResolver().openInputStream(uri))){
+            in.mark(4);int first=in.read(),second=in.read();in.reset();
+            if(first=='P'&&second=='K'){
+                try{stagedRestore=SecureArchive.stage(this,in);return stagedRestore.vault;}
+                catch(Exception e){throw new IOException("Encrypted archive could not be staged.",e);}
+            }
+        }
         return new String(readBounded(uri, MAX_BACKUP), StandardCharsets.UTF_8);
     }
 
@@ -341,6 +364,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == 184 && nativeIntake != null) nativeIntake.cameraPermission();
         if (requestCode == 165) DeadlineReminder.schedule(this, requestedReminder);
     }
 
@@ -351,7 +375,8 @@ public final class MainActivity extends Activity {
     }
 
     private void lockVault() {
-        if (biometrics != null) biometrics.cancel();
+        if (nativeIntake != null) nativeIntake.lock();
+        if (Build.VERSION.SDK_INT >= 30 && biometrics != null) biometrics.cancel();
         if (pdfPreview != null) files.execute(pdfPreview::clear);
         if (documentPrinter != null) documentPrinter.clearPending();
         if (webView != null) {
@@ -360,7 +385,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        if (biometrics != null) biometrics.cancel();
+        if (nativeIntake != null) nativeIntake.close();
+        if (Build.VERSION.SDK_INT >= 30 && biometrics != null) biometrics.cancel();
         unregisterReceiver(screenOff);
         if (documentPrinter != null) documentPrinter.close();
         if (pdfPreview != null) files.execute(pdfPreview::close);

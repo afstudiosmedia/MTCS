@@ -12,6 +12,7 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class OfflineIntakeTest {
+    private static byte[] readAll(InputStream input)throws IOException {ByteArrayOutputStream out=new ByteArrayOutputStream();SecureArchive.copy(input,out,8*1024*1024);return out.toByteArray();}
     Context context;SecureDocuments store;byte[] key;String id;
     @Before public void setup()throws Exception{context=InstrumentationRegistry.getInstrumentation().getTargetContext();key=new byte[32];new java.security.SecureRandom().nextBytes(key);store=new SecureDocuments(context,key);id="doc-"+UUID.randomUUID();}
     @After public void cleanup(){if(store!=null){SecureArchive.delete(store.directory());store.close();}}
@@ -29,7 +30,7 @@ public class OfflineIntakeTest {
         String vault="{\"format\":\"mtcs-vault-v1\",\"ciphertext\":\"fictional\"}";ByteArrayOutputStream bytes=new ByteArrayOutputStream();SecureArchive.export(context,bytes,vault);
         assertFalse(new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.ISO_8859_1).contains(fictional));
         SecureArchive.Staged staged=SecureArchive.stage(context,new ByteArrayInputStream(bytes.toByteArray()));assertEquals(vault,staged.vault);
-        store.delete(id);SecureArchive.commit(context,staged);try(InputStream input=store.openStream(id)){assertEquals(fictional,new String(input.readAllBytes()));}
+        store.delete(id);SecureArchive.commit(context,staged);try(InputStream input=store.openStream(id)){assertEquals(fictional,new String(readAll(input)));}
     }
     @Test public void genuineOfflineScannedHundredPageOcrResumes()throws Exception{
         try(InputStream fixture=InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("fictional-50-detainers.pdf")){store.importStream(fixture,id,()->false);}
@@ -52,7 +53,7 @@ public class OfflineIntakeTest {
             GmailApi.transport=url->new java.net.HttpURLConnection(url){public void connect(){}public void disconnect(){}public boolean usingProxy(){return false;}public int getResponseCode(){return 200;}public InputStream getInputStream(){return new ByteArrayInputStream(response);}};
             String hash=GmailApi.attachment("fictional-token","fictional-message","fictional-attachment",store,id,()->false);
             assertEquals(OfflineOcr.hex(java.security.MessageDigest.getInstance("SHA-256").digest(fictional)),hash);
-            try(InputStream input=store.openStream(id)){assertArrayEquals(fictional,input.readAllBytes());}
+            try(InputStream input=store.openStream(id)){assertArrayEquals(fictional,readAll(input));}
         }finally{GmailApi.transport=original;}
     }
 }

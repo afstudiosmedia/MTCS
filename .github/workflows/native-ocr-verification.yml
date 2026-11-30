@@ -1,0 +1,76 @@
+name: Native offline OCR verification
+on:
+  push:
+    branches: [codex/mtcs-native-intake]
+    paths: [.github/workflows/native-ocr-verification.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fictional-batch:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch the exact public source commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin https://github.com/afstudiosmedia/MTCS.git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Select preinstalled JDK 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$JAVA_HOME_17_X64"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Prepare fictional fixtures and Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user PyMuPDF Pillow pypdf pypdfium2
+          python3 tools/generate-test-scan.py
+          MTCS_PYTHON=python3 npm test
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'emulator' 'system-images;android-35;default;x86_64'
+      - name: Build test-only debug APKs and run Java checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          ./gradlew :app:testReleaseUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --console=plain --no-daemon
+      - name: Verify 100 scanned pages on an offline accelerated emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          printf 'no\n' | avdmanager create avd --force --name mtcs-ci --package 'system-images;android-35;default;x86_64' --device 'Nexus 5'
+          emulator -avd mtcs-ci -no-window -no-audio -no-boot-anim -no-snapshot -accel on -gpu swiftshader_indirect -memory 2048 -cores 2 > emulator.log 2>&1 &
+          mtcs_emulator_pid=$!
+          trap 'kill "$mtcs_emulator_pid" 2>/dev/null || true' EXIT
+          adb wait-for-device
+          mtcs_booted=no
+          for mtcs_attempt in $(seq 1 180); do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then mtcs_booted=yes; break; fi
+            sleep 1
+          done
+          test "$mtcs_booted" = yes
+          adb install -r app/build/outputs/apk/debug/app-debug.apk
+          adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell settings put global airplane_mode_on 1
+          mtcs_offline=no
+          for mtcs_attempt in $(seq 1 30); do
+            if adb shell dumpsys connectivity | grep -q 'Active default network: none'; then mtcs_offline=yes; break; fi
+            sleep 1
+          done
+          test "$mtcs_offline" = yes
+          echo 'Verified: emulator has no active default network.'
+          adb shell am instrument -w com.afstudiosmedia.mtcs.test/androidx.test.runner.AndroidJUnitRunner | tee native-test-result.txt
+          grep -q 'OK (4 tests)' native-test-result.txt

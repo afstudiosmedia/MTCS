@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const require=createRequire(import.meta.url);
+const {chromium}=require(process.env.MTCS_PLAYWRIGHT || 'playwright');
+const origin='https://mtcs.test';
+const phrase='Fictional vault password';
+const profile=await mkdtemp(join(tmpdir(),'mtcs-browser-'));
+const web=join(import.meta.dirname,'../web');
+const mime={'html':'text/html','js':'text/javascript','mjs':'text/javascript','css':'text/css','webmanifest':'application/manifest+json','png':'image/png'};
+let context;
+
+async function browser() {
+  context=await chromium.launchPersistentContext(profile,{
+    executablePath:process.env.MTCS_CHROME,serviceWorkers:'block',acceptDownloads:true,timeout:12_000,
+  });
+  await context.route(origin+'/**',async route=>{
+    const pathname=new URL(route.request().url()).pathname;
+    const name=pathname==='/'?'index.html':pathname.slice(1);
+    if(!/^[\w.-]+$/.test(name)) return route.abort();
+    try { await route.fulfill({body:await readFile(join(web,name)),contentType:mime[name.split('.').at(-1)]}); }
+    catch { await route.fulfill({status:404}); }
+  });
+  const page=await context.newPage();
+  page.setDefaultTimeout(8_000);
+  page.on('dialog',dialog=>dialog.accept());
+  await page.goto(origin);
+  return page;
+}
+
+async function enterVault(page,create=false){
+  await page.locator('#vaultPass').fill(phrase);
+  if(create) await page.locator('#vaultConfirm').fill(phrase);
+  await page.locator('#vaultSubmit').click();
+  await page.locator('#appShell').waitFor({state:'visible'});
+}
+
+try {
+  const page=await browser();
+  await enterVault(page,true);
+  await page.locator('#nav [data-view="settings"]').click();
+  await page.getByRole('button',{name:'Add fictional example records'}).click();
+  await page.getByText('Fictional examples added').waitFor();
+  await page.locator('#nav [data-view="cases"]').click();
+  await page.getByRole('searchbox').fill('EXAMPLE-001');
+  assert.equal(await page.locator('.case-row').count(),1);
+  await context.setOffline(true);
+  await page.getByRole('button',{name:'+ Attempt',exact:true}).click();
+  await page.locator('#fld-notes').fill('Fictional offline attempt only');
+  await page.getByRole('button',{name:'Save attempt'}).click();
+  await page.getByText(/Attempt saved/).waitFor();
+  await context.setOffline(false);
+  await context.close();
+  context=null;
+
+  const reopened=await browser();
+  await enterVault(reopened);
+  await reopened.locator('#nav [data-view="cases"]').click();
+  await reopened.getByRole('button',{name:'EXAMPLE-001',exact:true}).click();
+  await reopened.getByText('Fictional offline attempt only').waitFor();
+  await reopened.getByText('Local only',{exact:true}).waitFor();
+  await reopened.getByRole('button',{name:'Mark entered',exact:true}).click();
+  await reopened.getByText('Entered; unconfirmed',{exact:true}).waitFor();
+  await reopened.getByRole('button',{name:'Confirm reported',exact:true}).click();
+  await reopened.getByText('Confirmed',{exact:true}).waitFor();
+  await reopened.locator('#closeDialog').click();
+  await reopened.locator('#nav [data-view="settings"]').click();
+  const downloaded=reopened.waitForEvent('download');
+  await reopened.getByRole('button',{name:'Export encrypted backup'}).click();
+  const archive=await readFile(await (await downloaded).path());
+  assert.equal(JSON.parse(archive).format,'mtcs-vault-v1');
+  assert.equal(archive.includes('Fictional offline attempt only'),false);
+  await reopened.locator('#lockNow').click();
+  assert.equal(await reopened.locator('#content').textContent(),'');
+  await reopened.locator('#restoreFile').setInputFiles({
+    name:'fictional-encrypted-backup.json',mimeType:'application/json',buffer:archive,
+  });
+  await reopened.locator('#fld-secret').fill(phrase);
+  await reopened.getByRole('checkbox',{name:/authorize replacing/}).check();
+  await reopened.getByRole('button',{name:'Verify and restore'}).click();
+  await reopened.getByText(/Encrypted backup restored/).waitFor();
+  await enterVault(reopened);
+  await reopened.locator('#nav [data-view="cases"]').click();
+  await reopened.getByRole('button',{name:'EXAMPLE-001',exact:true}).click();
+  await reopened.getByText('Confirmed',{exact:true}).waitFor();
+  await reopened.getByRole('button',{name:'Prepare return draft'}).click();
+  await reopened.locator('#fld-court').fill('Fictional court');
+  await reopened.locator('#fld-method').fill('No answer at the fictional address');
+  await reopened.locator('#fld-server').fill('Fictional process server');
+  await reopened.getByRole('checkbox',{name:/I verified/}).check();
+  await reopened.getByRole('button',{name:'Save draft revision'}).click();
+  await reopened.getByRole('heading',{name:'Return draft revisions'}).waitFor();
+  assert.equal((await reopened.pdf()).subarray(0,5).toString(),'%PDF-');
+  console.log('PASS: browser navigation, offline attempt, full browser restart, explicit reporting, encrypted export and restore, and return draft PDF rendering.');
+} finally {
+  await context?.close();
+  await rm(profile,{recursive:true,force:true});
+}

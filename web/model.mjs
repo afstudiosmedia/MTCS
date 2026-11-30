@@ -19,22 +19,51 @@ export const daysUntil = (iso, now = new Date()) => {
   return Math.round((date.getTime()-a.getTime())/86400000);
 };
 export const isDueSoon = (c, now = new Date()) => {
-  if (c.returnSubmitted) return false;
+  if (isClosed(c) || c.returnSubmitted) return false;
   const days = daysUntil(c.deadline,now);
   return days !== null && days <= 3;
 };
 export const hasUnreported = c => (c.attempts || []).some(a => !a.reported);
-export const caseState = c => c.returnSubmitted ? 'Return submitted' : c.status || 'Pending';
+export const isClosed = c => c.closedAt === undefined ? !!c.returnSubmitted : !!c.closedAt;
+export const caseState = c => isClosed(c) ? 'Closed' : c.returnSubmitted ? 'Return submitted' : c.status || 'Pending';
 export const needsReturn = c => !c.returnSubmitted && ['Served','Unable'].includes(c.status);
-export const activeCases = data => data.cases.filter(c=>!c.returnSubmitted);
+export const activeCases = data => data.cases.filter(c=>!isClosed(c));
+export const ATTEMPT_REPORTING = ['Local only', 'Entered; unconfirmed', 'Confirmed'];
+export const reportingState = attempt => attempt.reported ? ATTEMPT_REPORTING[2]
+  : attempt.enteredAt ? ATTEMPT_REPORTING[1] : ATTEMPT_REPORTING[0];
+export function updateReporting(attempt, stage, now) {
+  if (stage === 'entered' && !attempt.reported) attempt.enteredAt ??= now;
+  else if (stage === 'confirmed') {
+    attempt.enteredAt ??= now;
+    attempt.reported = true;
+    attempt.reportedAt ??= now;
+  }
+}
+
+export function parseAttemptTime(input, disambiguation) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input)) throw new Error('Enter a valid attempt date and time.');
+  const base = new Date(input);
+  const local = date => localDate(date)+'T'+String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');
+  if (!Number.isFinite(+base) || local(base)!==input) throw new Error('That local time does not exist. Check the date and daylight-saving transition.');
+  const nextDay = new Date(+base+24*60*60*1000);
+  const shift = nextDay.getTimezoneOffset()-base.getTimezoneOffset();
+  const later = new Date(+base+shift*60*1000);
+  if (shift > 0 && local(later)===input) {
+    if (disambiguation==='later') return later.toISOString();
+    if (disambiguation!=='earlier') throw new Error('This time occurs twice. Select the earlier or later occurrence.');
+  }
+  return base.toISOString();
+}
+
+export const clientLabel = client => client.account ? client.name+' · '+client.account : client.name;
 export const caseMatches = (c,query,clientId='all') => (clientId==='all'||c.clientId===clientId) &&
-    [c.caseNumber,c.party,c.address,c.type,c.notes].join(' ').toLowerCase().includes((query||'').trim().toLowerCase());
+    [c.caseNumber,c.party,c.address,c.type,c.court,c.notes].join(' ').toLowerCase().includes((query||'').trim().toLowerCase());
 export const openActions = (data, now = new Date()) => {
-  const clients = new Map(data.clients.map(c=>[c.id,c.name]));
+  const clients = new Map(data.clients.map(c=>[c.id,clientLabel(c)]));
   const actions=[];
   for (const c of data.cases) {
-    if (c.returnSubmitted) continue;
-    const days = daysUntil(c.deadline,now);
+    if (isClosed(c) && !hasUnreported(c)) continue;
+    const days = c.returnSubmitted ? null : daysUntil(c.deadline,now);
     let rank=99,label='';
     if (days!==null && days<0) {rank=0;label='Overdue '+Math.abs(days)+'d';}
     else if (days!==null && days<=1) {rank=1;label=days===0?'Due today':'Due tomorrow';}
@@ -50,16 +79,18 @@ export const stats = (data, now = new Date()) => ({
   active:activeCases(data).length,
   due:activeCases(data).filter(c=>isDueSoon(c,now)).length,
   returns:activeCases(data).filter(needsReturn).length,
-  unreported:activeCases(data).filter(hasUnreported).length
+  unreported:data.cases.filter(hasUnreported).length,
+  completed:data.cases.filter(isClosed).length,
 });
 export const batchStatus = (batch,data) => {
   const cases=data.cases.filter(c=>c.batchId===batch.id);
   const expected=Math.max(0,Number(batch.expected)||0);
   const pages=Number(batch.pdfPages)||0;
-  return { actual:cases.length, expected, closed:cases.filter(c=>c.returnSubmitted).length,
+  const closed=cases.filter(isClosed).length;
+  return { actual:cases.length, expected, closed,
     pageMismatch:pages>0 && expected>0 && pages!==expected*2,
     countMismatch:expected>0 && cases.length!==expected,
-    progress:cases.length?Math.round(cases.filter(c=>c.returnSubmitted).length/cases.length*100):0 };
+    progress:cases.length?Math.round(closed/cases.length*100):0 };
 };
 export const duplicateCase = (data,clientId,caseNumber,exceptId='') => data.cases.some(c => c.id!==exceptId && c.clientId===clientId && c.caseNumber.trim().toLowerCase()===caseNumber.trim().toLowerCase());
 export const parseBulkRows = raw => raw.split(/\r?\n/).map((row,index)=>({line:index+1,parts:row.split('|').map(x=>x.trim())})).filter(x=>x.parts.some(Boolean)).map(({line,parts})=>{
@@ -74,7 +105,9 @@ export const validateData = data => {
   for (const [collection,records] of [['client',data.clients],['batch',data.batches],['case',data.cases]]) for (const r of records) {
     if(!r||typeof r.id!=='string'||!r.id||ids.has(r.id))throw new Error(`Invalid or duplicate ${collection} identifier`);
     ids.add(r.id);
-    if (collection==='case' && (!Array.isArray(r.attempts)||typeof r.caseNumber!=='string'))throw new Error('Invalid case record');
+    if (collection==='case' && (!Array.isArray(r.attempts)||typeof r.caseNumber!=='string'
+        || r.attempts.some(attempt=>!attempt || typeof attempt.id!=='string' || typeof attempt.when!=='string'
+          || typeof attempt.outcome!=='string' || !Number.isFinite(Date.parse(attempt.when)))))throw new Error('Invalid case record');
   }
   return data;
 };

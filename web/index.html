@@ -25,8 +25,9 @@
           <label for="vaultConfirm">Confirm passphrase</label>
           <input id="vaultConfirm" type="password" autocomplete="off" minlength="10" placeholder="Repeat passphrase" />
         </div>
-        <button id="vaultSubmit" class="button primary wide" type="submit">Create private vault</button>
+        <button id="vaultSubmit" class="button primary wide" type="submit" disabled>Open private vault</button>
       </form>
+      <button id="restoreLocked" class="button subtle wide" type="button">Restore encrypted backup</button>
       <p class="fineprint">Your case metadata is encrypted locally using a passphrase. This early version has no automatic sync or password recovery. Keep an encrypted backup.</p>
     </div>
   </main>
@@ -45,7 +46,7 @@
         <button data-view="clients" class="nav-item"><span aria-hidden="true">◫</span> Clients & portals</button>
         <button data-view="settings" class="nav-item"><span aria-hidden="true">⚙</span> Security & backup</button>
       </nav>
-      <div class="side-footer"><span class="status-dot"></span> Local-only vault <small>v0.1.0 · Starter</small></div>
+      <div class="side-footer"><span class="status-dot"></span> Local-only vault <small>v0.1.1 alpha</small></div>
     </aside>
     <div class="main-column">
       <header class="topbar">
@@ -69,7 +70,9 @@
     </section>
   </div>
   <div id="toast" class="toast hidden" role="status"></div>
+  <main id="printSheet" aria-hidden="true"></main>
   <input id="restoreFile" class="hidden" type="file" accept=".json,application/json" />
+  <input id="batchPdf" class="hidden" type="file" accept=".pdf,application/pdf" />
   <script type="module" src="./app.js"></script>
 </body>
 </html>

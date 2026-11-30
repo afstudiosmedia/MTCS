@@ -1,22 +1,68 @@
 package com.afstudiosmedia.mtcs;
 
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Insets;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.print.PrintManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import androidx.webkit.WebViewAssetLoader;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONException;
+import org.json.JSONObject;
 
-/** Local-only Android host for the same offline web app used on desktop. No JS-to-Java bridge. */
 public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://appassets.androidplatform.net";
+    private static final String HOME = ORIGIN + "/assets/index.html";
+    private static final int EXPORT = 161;
+    private static final int RESTORE = 162;
+    private static final int MAX_BACKUP = 25 * 1024 * 1024;
+
+    private final ExecutorService files = Executors.newSingleThreadExecutor();
     private WebView webView;
+    private WebMessagePort port;
+    private PdfPreview pdfPreview;
+    private String exportData;
+    private boolean pickerOpen;
+    private long requestedReminder;
+
+    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            lockVault();
+        }
+    };
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        }
+
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF0B111A);
         webView.getSettings().setJavaScriptEnabled(true);
@@ -24,39 +70,232 @@ public final class MainActivity extends Activity {
         webView.getSettings().setAllowFileAccess(false);
         webView.getSettings().setAllowContentAccess(false);
         webView.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
-        webView.getSettings().setSupportMultipleWindows(false);
         webView.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        final WebViewAssetLoader assets = new WebViewAssetLoader.Builder()
-                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
-                .build();
+        webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
-            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return assets.shouldInterceptRequest(request.getUrl());
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                String path = uri.getEncodedPath();
+                if (!"GET".equals(request.getMethod()) || !localOrigin(uri) || path == null
+                        || !path.matches("/assets/[a-zA-Z0-9_./-]+") || path.contains("..")) {
+                    return missing();
+                }
+                String mime = switch (path.substring(path.lastIndexOf('.') + 1)) {
+                    case "html" -> "text/html";
+                    case "js", "mjs" -> "text/javascript";
+                    case "css" -> "text/css";
+                    case "png" -> "image/png";
+                    case "webmanifest" -> "application/manifest+json";
+                    default -> null;
+                };
+                if (mime == null) return missing();
+                try {
+                    InputStream asset = getAssets().open(path.substring("/assets/".length()));
+                    return new WebResourceResponse(mime, mime.equals("image/png") ? null : "UTF-8", asset);
+                } catch (IOException e) {
+                    return missing();
+                }
             }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (ORIGIN.equals(uri.getScheme() + "://" + uri.getHost())) return false;
-                if ("https".equals(uri.getScheme())) {
+                if (request.isForMainFrame() && request.hasGesture() && "https".equals(uri.getScheme())
+                        && !localOrigin(uri)) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
-                    catch (ActivityNotFoundException ignored) {}
+                    catch (ActivityNotFoundException ignored) { }
                 }
                 return true;
             }
+
+            @Override public void onPageFinished(WebView view, String url) {
+                if (!HOME.equals(url) || port != null) return;
+                WebMessagePort[] channel = view.createWebMessageChannel();
+                port = channel[0];
+                port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                    @Override public void onMessage(WebMessagePort source, WebMessage message) {
+                        chooseDocument(message.getData());
+                    }
+                });
+                view.postWebMessage(new WebMessage("mtcs-backup-channel", new WebMessagePort[]{channel[1]}),
+                        Uri.parse(ORIGIN));
+            }
         });
+        if (Build.VERSION.SDK_INT >= 35) {
+            webView.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                Insets insets = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                view.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+                return windowInsets;
+            });
+        }
         setContentView(webView);
-        if (state == null) webView.loadUrl(ORIGIN + "/assets/index.html");
-        else webView.restoreState(state);
+        webView.loadUrl(HOME);
     }
 
-    @Override protected void onSaveInstanceState(Bundle outState) {
-        webView.saveState(outState);
-        super.onSaveInstanceState(outState);
+    private static boolean localOrigin(Uri uri) {
+        return "https".equals(uri.getScheme())
+                && "appassets.androidplatform.net".equals(uri.getEncodedAuthority());
     }
-    @Override public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) webView.goBack();
-        else super.onBackPressed();
+
+    private static WebResourceResponse missing() {
+        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                Collections.singletonMap("Cache-Control", "no-store"), new ByteArrayInputStream(new byte[0]));
     }
+
+    private void chooseDocument(String message) {
+        if (pickerOpen || message == null) return;
+        try {
+            JSONObject request = new JSONObject(message);
+            String operation = request.getString("operation");
+            if ("pdf-page".equals(operation)) { renderPdfPage(request); return; }
+            if ("forget-pdf".equals(operation)) { if (pdfPreview != null) files.execute(pdfPreview::clear); return; }
+            if ("reminder".equals(operation)) {
+                requestedReminder = request.optLong("when", 0);
+                if (request.optBoolean("ask") && !DeadlineReminder.allowed(this) && Build.VERSION.SDK_INT >= 33) {
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 165);
+                } else {
+                    DeadlineReminder.schedule(this, requestedReminder);
+                }
+                return;
+            }
+            if ("print-draft".equals(operation)) {
+                PrintManager printer = getSystemService(PrintManager.class);
+                if (printer != null) {
+                    printer.print("MTCS Return Draft", webView.createPrintDocumentAdapter("MTCS Return Draft"), null);
+                } else {
+                    respond("print-error", "Android printing is not available on this device.");
+                }
+                return;
+            }
+            if ("export".equals(operation)) {
+                String encrypted = request.getString("ciphertext");
+                JSONObject envelope = new JSONObject(encrypted);
+                if (encrypted.length() > MAX_BACKUP || !"mtcs-vault-v1".equals(envelope.optString("format"))
+                        || envelope.length() != 5 || envelope.optString("ciphertext").isEmpty()
+                        || envelope.optString("salt").isEmpty() || envelope.optString("iv").isEmpty()
+                        || envelope.optInt("iterations") != 350000) {
+                    respond("error", "Invalid or oversized encrypted backup.");
+                    return;
+                }
+                exportData = encrypted;
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+                        .putExtra(Intent.EXTRA_TITLE, "MTCS-encrypted-backup.json");
+                startActivityForResult(intent, EXPORT);
+                pickerOpen = true;
+            } else if ("restore".equals(operation)) {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                startActivityForResult(intent, RESTORE);
+                pickerOpen = true;
+            }
+        } catch (JSONException | ActivityNotFoundException | SecurityException e) {
+            exportData = null;
+            respond("error", "Android could not open the backup picker.");
+        }
+    }
+
+    private void renderPdfPage(JSONObject request) throws JSONException {
+        if (pdfPreview == null) pdfPreview = new PdfPreview(this);
+        PdfPreview preview = pdfPreview;
+        int ticket = request.getInt("request");
+        int page = request.getInt("page");
+        String source = request.getString("source");
+        String original = request.has("original") ? request.getString("original") : null;
+        files.execute(() -> {
+            JSONObject result = new JSONObject();
+            try {
+                result.put("request", ticket);
+                result.put("image", preview.render(source, original, page));
+            } catch (IOException | JSONException | RuntimeException ignored) { }
+            runOnUiThread(() -> respond("pdf-page", result.toString()));
+        });
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent intent) {
+        super.onActivityResult(request, result, intent);
+        if (request != EXPORT && request != RESTORE) return;
+        String encrypted = exportData;
+        exportData = null;
+        Uri uri = intent == null ? null : intent.getData();
+        if (result != RESULT_OK || uri == null || !"content".equals(uri.getScheme())) {
+            finishPicker("cancel", "");
+            return;
+        }
+        if (request == EXPORT && encrypted == null) {
+            finishPicker("error", "Export was interrupted. Unlock MTCS and retry.");
+            return;
+        }
+        files.execute(() -> {
+            try {
+                if (request == EXPORT) {
+                    byte[] bytes = encrypted.getBytes(StandardCharsets.UTF_8);
+                    if (bytes.length > MAX_BACKUP) throw new IOException();
+                    try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new IOException();
+                        out.write(bytes);
+                    }
+                    finishPicker("exported", "");
+                } else {
+                    finishPicker("restore", readBackup(uri));
+                }
+            } catch (IOException | SecurityException e) {
+                finishPicker("error", "Android could not read or write the backup. Check file size and access.");
+            }
+        });
+    }
+
+    private String readBackup(Uri uri) throws IOException {
+        try (InputStream input = getContentResolver().openInputStream(uri);
+                ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            if (input == null) throw new IOException();
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (count > MAX_BACKUP - output.size()) throw new IOException();
+                output.write(buffer, 0, count);
+            }
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private void finishPicker(String type, String value) {
+        runOnUiThread(() -> {
+            pickerOpen = false;
+            respond(type, value);
+        });
+    }
+
+    private void respond(String type, String value) {
+        if (port == null) return;
+        try {
+            JSONObject response = new JSONObject().put("type", type).put("value", value);
+            port.postMessage(new WebMessage(response.toString()));
+        } catch (JSONException | IllegalStateException ignored) { }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == 165) DeadlineReminder.schedule(this, requestedReminder);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        if (keyguard != null && keyguard.isDeviceLocked()) lockVault();
+    }
+
+    private void lockVault() {
+        if (pdfPreview != null) files.execute(pdfPreview::clear);
+        if (webView != null) {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('mtcs-lock'))", null);
+        }
+    }
+
     @Override protected void onDestroy() {
+        unregisterReceiver(screenOff);
+        if (pdfPreview != null) files.execute(pdfPreview::close);
+        files.shutdown();
+        if (port != null) { port.close(); port = null; }
         if (webView != null) { webView.destroy(); webView = null; }
         super.onDestroy();
     }

@@ -1,5 +1,5 @@
-const CACHE='mtcs-static-v5';
-const FILES=['./','./index.html','./styles.css','./app.js','./native-intake.mjs','./native-review.mjs','./reminders.mjs','./affidavit.mjs','./affidavit-print.css','./intake.mjs','./model.mjs','./vault.mjs','./storage.mjs','./detainers.mjs','./pdf-review.mjs','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const CACHE='mtcs-static-v6';
+const FILES=['./','./index.html','./styles.css','./app.js','./native-intake.mjs','./native-review.mjs','./reminders.mjs','./affidavit.mjs','./affidavit-print.css','./intake.mjs','./party-fields.mjs','./model.mjs','./vault.mjs','./storage.mjs','./detainers.mjs','./pdf-review.mjs','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES)).then(()=>self.skipWaiting()));
 });

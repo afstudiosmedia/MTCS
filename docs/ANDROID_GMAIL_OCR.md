@@ -1,4 +1,4 @@
-# MTCS 0.1.4 alpha — Android Gmail and document intake
+# MTCS Android Gmail and document intake
 
 This candidate extends the existing 0.1.3 application. Android does not require a Windows app, desktop OAuth client, OCR server, or paid cloud service.
 
@@ -8,11 +8,13 @@ Use the existing **MTCS** project. Keep Gmail API enabled, the audience **Extern
 
 The Android OAuth client must match:
 
-| Setting | Existing release identity |
+| Setting | Current identity (signed 0.1.4 and later) |
 | --- | --- |
 | Package | `com.afstudiosmedia.mtcs` |
-| Signing certificate SHA-1 | `4C:CC:B5:0A:C4:B3:41:BC:5E:19:DC:BD:E0:0A:95:4F:7C:86:3B:30` |
-| Signing certificate SHA-256 | `c24a696ece4ee60999ed5ca43fb6a2b991f642994c0de59dfd987513970a64d0` |
+| Signing certificate SHA-1 | `28:45:96:35:90:79:78:62:41:02:68:DA:0C:87:27:64:FB:5B:29:0E` |
+| Signing certificate SHA-256 | `00252375a8e1f83df348034528cb16c37806107c6ec1c0eea0fe04c0a5c5e3c6` |
+
+The owner authorized this replacement signing identity after the original 0.1.3 private key was lost. Use the existing private recovery backup for subsequent builds. The signed 0.1.4 APK is the update-verification baseline; 0.1.5 must match it. These public fingerprints cannot recover a private key.
 
 No client secret, downloaded OAuth JSON, refresh token, web client, or desktop client is needed by this native Android flow. Android must have functioning Google Play services for Gmail authorization. Testing-mode consent may need to be renewed. See [Google's Android authorization documentation](https://developer.android.com/identity/authorization).
 

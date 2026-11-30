@@ -11,6 +11,14 @@ export function recognizedRows(job) {
     return result;
   });
 }
+export function fillMissingRecognizedFields(rows, job, fields) {
+  const recognized=new Map(recognizedRows(job).map(row=>[row.page,row]));
+  return rows.map(row=>{
+    const found=recognized.get(row.page),updated={...row};
+    for(const field of fields)if(!String(row[field]||'').trim() && found?.[field] && !found.conflicts.includes(field))updated[field]=found[field];
+    return updated;
+  });
+}
 export function importReviewedJob(data,job,options,now) {
   const {clientId,rows,expected,selected,mode,updateId}=options;
   if(!['single','batch'].includes(mode))throw new Error('Choose a valid review mode.');

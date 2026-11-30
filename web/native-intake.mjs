@@ -1,4 +1,4 @@
-import { recognizedRows, importReviewedJob } from './native-review.mjs';
+import { recognizedRows, importReviewedJob, fillMissingRecognizedFields } from './native-review.mjs';
 import { reconcilePages } from './detainers.mjs';
 import { extractCaseFields } from './intake.mjs';
 
@@ -63,14 +63,14 @@ export function createNativeIntake(host) {
   async function job(id){const item=await rpc('job',{id});
     if(['ready','reviewed','partial'].includes(item.state))showReview(item);else await process(item);
   }
-  const fieldNames=[['Case number','caseNumber'],['Recipient / defendant','party'],['Service address','address'],['Court','court'],['County','county'],['State','state'],['Plaintiff','plaintiff'],['Document type','documentType'],['Assignment date','assignedOn'],['Court date','courtDate'],['Service deadline','deadline']];
+  const fieldNames=[['Case number','caseNumber'],['Defendant / respondent','party'],['Service address','address'],['Court','court'],['County','county'],['State','state'],['Plaintiff','plaintiff'],['Document type','documentType'],['Assignment date','assignedOn'],['Court date','courtDate'],['Service deadline','deadline']];
   function showReview(job){
     currentJob=job;rows=recognizedRows(job);
     const paired=reconcilePages(rows,0).packets.length;
     const prior=getData().nativeImports?.find(item=>item.id===job.id),reviewClient=prior?.clientId||job.clientId;
     modal('Detainer Batch Review',`<p>${esc(job.filename)} · ${job.pages.length} pages. ${paired} case pairs recognized.</p><p class="notice warning">OCR may be wrong. Blank values remain unknown. Verify the client, dates, numbers, page sides, and all exceptions against the original.</p>
       ${job.clientId&&!prior?`<p class="hint">Imported for ${esc(getData().clients.find(c=>c.id===job.clientId)?.name||'the selected client')}. To correct this pending association, choose the right client and explicitly approve below. Update the Gmail label association separately for future mail.</p><p><label><input id="native-reassign" type="checkbox"> I explicitly approve reassigning this unreviewed document to the selected client.</label></p>`:''}<form id="native-review"><div class="form-grid">${clients(reviewClient)}<label>Review mode<select id="native-mode"><option value="batch" ${job.pages.length>1?'selected':''}>Detainer batch</option><option value="single" ${job.pages.length===1?'selected':''}>Single assignment / update</option></select></label>${input('Expected cases (enter from assignment)','expected','', 'number')}${input('Batch name','batchName',job.filename)}</div>
-      <p class="hint">For single-assignment documents, edit the first page’s case fields; all original pages will be linked. For batches, each case needs exactly one front and one back with matching case numbers.</p>
+      <p class="hint">Names and service addresses are suggested from defendant / respondent sections. Verify them against the original. For single-assignment documents, edit the first page’s case fields; all original pages will be linked. For batches, each case needs exactly one front and one back with matching case numbers.</p>${button('Fill missing fields from OCR','fill-missing')}<p class="hint">Use this on previously scanned documents to try the improved recognition. Existing entries and corrections are kept.</p>
       <div id="native-pair-summary"></div>${rows.map(row=>`<details class="attempt-item" ${rows.length===1?'open':''}><summary>Page ${row.page} · ${esc(row.caseNumber||'Number unknown')} · ${esc(row.side||'Side unknown')}${row.uncertain?' · Recognition uncertain':''}${row.conflicts?.length?' · Conflicting fields':''}</summary><div class="inline-actions">${button('Display original page','preview',String(row.page))}</div>${row.conflicts?.length?`<p class="notice warning">Conflicting values were left blank: ${esc(row.conflicts.join(', '))}</p>`:''}<div id="native-page-${row.page}"></div><div class="form-grid">${fieldNames.map(([label,name])=>input(label,`${row.page}-${name}`,row[name]||'',/date|deadline|assignedOn/i.test(name)?'date':'text')).join('')}<label>Side<select name="${row.page}-side"><option value="">Unknown / cover sheet</option><option value="front" ${row.side==='front'?'selected':''}>Front</option><option value="back" ${row.side==='back'?'selected':''}>Back</option></select></label></div><label><input type="checkbox" name="${row.page}-ignored"> Exclude this cover sheet, duplicate, or unrelated page</label><details><summary>Recognized text and confidence</summary><pre class="pdf-text">${esc(row.text)}</pre><p>Engine confidence: ${row.confidence>=0?Math.round(row.confidence*100)+'%':'unavailable'}; orientation ${row.rotation||0}°. Field accuracy is unverified.</p></details></details>`).join('')}
       <label>Update existing case (single mode only)<select id="native-update"><option value="">Create a new case</option>${getData().cases.map(item=>`<option value="${esc(item.id)}">${esc(item.caseNumber)} · ${esc(getData().clients.find(c=>c.id===item.clientId)?.name||'')}</option>`).join('')}</select></label><p><label><input id="native-verified" type="checkbox"> I checked the client and recognized fields against the original.</label></p><div class="inline-actions">${button('Recheck page matches','reconcile')}${button('Approve selected validated cases','approve')}${button('Approve validated batch','approve-all')}${button('Save corrections for later','save-review')}</div></form>`);
     if(job.reviewConfig){document.getElementById('native-client').value=prior?.clientId||job.reviewConfig.clientId||job.clientId||'';document.getElementById('native-mode').value=job.reviewConfig.mode||'batch';document.querySelector('[name="expected"]').value=job.reviewConfig.expected||'';document.querySelector('[name="batchName"]').value=job.reviewConfig.name||job.filename;}
@@ -78,6 +78,12 @@ export function createNativeIntake(host) {
     reconcile();
   }
   function readRows(){const form=document.getElementById('native-review');if(!form)return rows;return rows.map(row=>({...row,...Object.fromEntries(fieldNames.map(([,key])=>[key,form.elements[`${row.page}-${key}`].value.trim()])),side:form.elements[`${row.page}-side`].value,ignored:form.elements[`${row.page}-ignored`].checked}));}
+  function fillMissing(){
+    const before=readRows();rows=fillMissingRecognizedFields(before,currentJob,fieldNames.map(([,key])=>key));
+    const form=document.getElementById('native-review');let count=0;
+    for(const row of rows)for(const [,key]of fieldNames){const input=form.elements[`${row.page}-${key}`];if(input.value!==row[key]&&row[key]){input.value=row[key];count++;}}
+    reconcile();toast(count?`${count} missing field${count===1?'':'s'} filled. Verify against the original.`:'No additional fields could be identified. Check the original and enter missing values.');
+  }
   function reconcile(){
     rows=readRows();const expected=Number(document.querySelector('[name="expected"]')?.value)||0;
     const {packets,issues}=reconcilePages(rows,expected),imported=new Set(getData().nativeImports?.find(item=>item.id===currentJob.id)?.caseNumbers||[]);
@@ -134,7 +140,7 @@ export function createNativeIntake(host) {
   document.addEventListener('click',event=>{
     const target=event.target.closest('[data-native-action]');if(!target||!getData())return;
     event.preventDefault();const action=target.dataset.nativeAction,id=target.dataset.id;
-    const actions={home,gmail,connect,pick:()=>pick(false),camera:()=>pick(true),job:()=>job(id),cancel:()=>rpc('cancel'),preview:()=>preview(id),reconcile,
+    const actions={home,gmail,connect,pick:()=>pick(false),camera:()=>pick(true),job:()=>job(id),cancel:()=>rpc('cancel'),preview:()=>preview(id),reconcile,'fill-missing':fillMissing,
       approve:()=>approve(false),'approve-all':()=>approve(true),'save-review':async()=>{rows=readRows();await rpc('save-job',{id:currentJob.id,state:'ready',reviewRows:rows,reviewConfig:{clientId:document.getElementById('native-client').value,mode:document.getElementById('native-mode').value,expected:Number(document.querySelector('[name="expected"]').value),name:document.querySelector('[name="batchName"]').value}});toast('Review corrections saved.');},
       account:()=>accountPage(id),'save-account':saveAccount,sync:()=>sync(false),more:()=>sync(true),download:()=>download(id),disconnect:()=>disconnect(id,false),revoke:()=>disconnect(id,true),
       'email-fields':()=>{const message=messages.find(item=>item.id===id);reviewText(message.text,{mailbox,messageId:id,clientId:getData().gmailAccounts.find(a=>a.email===mailbox)?.clientId});},

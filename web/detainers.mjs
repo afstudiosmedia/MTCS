@@ -1,3 +1,4 @@
+import { extractCaseFields } from './intake.mjs';
 const CASE_NUMBER = /\b(?:case|docket)[ \t]*(?:number|no\.?|#)?[ \t]*[:#]?[ \t]*([A-Z0-9][A-Z0-9./-]{2,79})(?![A-Z0-9./-])/gi;
 const FRONT = /\bpage\s*1\s*(?:of|\/)\s*2\b|\bdetainer (?:warrant|summons)\b/i;
 const BACK = /\bpage\s*2\s*(?:of|\/)\s*2\b|\breturn of (?:service|process)\b/i;
@@ -8,14 +9,15 @@ export function recognizePage(page) {
     .filter(number => /\d/.test(number));
   const unique = [...new Set(numbers)];
   const front = FRONT.test(page.text), back = BACK.test(page.text);
-  const party = page.text.match(/^(?:defendant|recipient)[ \t]*:[ \t]*([^\r\n]{1,200})$/im)?.[1]?.trim() || '';
-  const address = page.text.match(/^(?:service address|address for service)[ \t]*:[ \t]*([^\r\n]{1,400})$/im)?.[1]?.trim() || '';
+  const {suggested,conflicts}=extractCaseFields(page.text);
   return {
     ...page,
+    ...suggested,
     caseNumber: unique.length === 1 ? unique[0] : '',
     side: front === back ? '' : front ? 'front' : 'back',
-    party,
-    address,
+    party: suggested.party || '',
+    address: suggested.address || '',
+    conflicts,
     ignored: false,
   };
 }

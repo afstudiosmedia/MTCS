@@ -16,10 +16,10 @@ export function importReviewedJob(data,job,options,now) {
   if(!['single','batch'].includes(mode))throw new Error('Choose a valid review mode.');
   if(mode==='batch'&&(!Number.isInteger(expected)||expected<1||expected>1000))throw new Error('Enter a valid expected batch count.');
   if(!data.clients.some(client=>client.id===clientId)) throw new Error('Select the correct client account.');
-  if(job.clientId && job.clientId!==clientId) throw new Error('This import belongs to another client account.');
   const imported=data.nativeImports??=[];
   const prior=imported.find(item=>item.id===job.id);
   if(prior && prior.clientId!==clientId) throw new Error('This document is already associated with another client.');
+  if(!prior&&job.clientId&&job.clientId!==clientId&&!options.clientOverrideVerified)throw new Error('This import belongs to another client account. Explicitly approve the pending-document reassignment first.');
   const existingNumbers=new Set(prior?.caseNumbers||[]);
   let packets,issues=[];
   if(updateId&&mode!=='single')throw new Error('Existing-case updates require single-assignment mode.');
@@ -64,7 +64,7 @@ export function importReviewedJob(data,job,options,now) {
       emailRef:job.messageId||'',documents:[document],packetPages:packet.pages});
     existingNumbers.add(packet.caseNumber);
   }
-  const record={id:job.id,sha256:job.sha256,clientId,caseNumbers:[...existingNumbers],reviewedAt:now,documentId:job.documentId};
+  const record={id:job.id,sha256:job.sha256,sourceClientId:prior?.sourceClientId??job.clientId??'',clientId,caseNumbers:[...existingNumbers],reviewedAt:now,documentId:job.documentId};
   if(prior)Object.assign(prior,record);else imported.push(record);
   return {created:prepared.length,issues};
 }

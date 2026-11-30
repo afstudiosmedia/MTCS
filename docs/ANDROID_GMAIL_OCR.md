@@ -24,7 +24,7 @@ No client secret, downloaded OAuth JSON, refresh token, web client, or desktop c
 4. Tap **Check assignments now**. Review message subjects, senders, plain-text bodies (or locally converted HTML-only bodies), and document attachment names. **Load more messages** continues pagination in groups of 25.
 5. Import the selected PDF, JPEG, or PNG. A document is staged privately, recognized offline, and held for review. Importing an attachment never creates an active case by itself.
 
-Connections are independent. Separate MTCS client records should represent separate reporting accounts, even when one law office uses several accounts. An already staged attachment cannot silently change clients. Existing case updates require a matching client and case number.
+Connections are independent. Separate MTCS client records should represent separate reporting accounts, even when one law office uses several accounts. An already staged attachment cannot silently change clients. Before any case is approved, the owner can correct a pending document’s client by explicitly checking the reassignment approval in its review; the original client association is retained for audit. Once cases are imported, the document stays bound to that reviewed client. Existing case updates require a matching client and case number.
 
 Message ID, attachment ID or MIME part ID, mailbox identity, and original content SHA-256 provide duplicate checks. An exact document already staged elsewhere is rejected and directs the owner to its existing review. Shared originals requiring several different client assignments need explicit manual handling in this alpha.
 

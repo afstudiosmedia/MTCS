@@ -225,7 +225,7 @@ final class NativeIntake implements AutoCloseable {
                         value=job;
                     }
                     case "intake-save-job" -> {
-                        JSONObject job=store.readJson(request.getString("id"));job.put("state",request.optString("state","reviewed"));if(request.has("reviewRows"))job.put("reviewRows",request.getJSONArray("reviewRows"));if(request.has("reviewConfig"))job.put("reviewConfig",request.getJSONObject("reviewConfig"));store.writeJson(job.getString("id"),job);value=job;
+                        JSONObject job=store.readJson(request.getString("id"));job.put("state",request.optString("state","reviewed"));if(request.has("clientId")){if(!job.has("sourceClientId"))job.put("sourceClientId",job.optString("clientId"));job.put("clientId",request.getString("clientId"));}if(request.has("reviewRows"))job.put("reviewRows",request.getJSONArray("reviewRows"));if(request.has("reviewConfig"))job.put("reviewConfig",request.getJSONObject("reviewConfig"));store.writeJson(job.getString("id"),job);value=job;
                     }
                     case "intake-preview" -> value.put("image",OfflineOcr.preview(store,request.getString("documentId"),request.getInt("page")));
                     case "intake-print" -> {

@@ -58,3 +58,9 @@ test('manual document-type correction controls assignment category and affidavit
  importReviewedJob(data,job,{clientId:'office-a',mode:'single',rows,selected:[],expected:1},now);
  assert.equal(data.cases[0].type,'Civil');assert.equal(affidavitDefaults(data.cases[0]).documents,'Subpoena');assert.equal(data.cases[0].documents.length,1);
 });
+test('pending client correction requires explicit approval and remains isolated after import',()=>{
+ const {data,job,options}=fixture();const corrected={...options,clientId:'office-b'};
+ assert.throws(()=>importReviewedJob(data,job,corrected,now),/another client/);assert.equal(data.cases.length,0);
+ importReviewedJob(data,job,{...corrected,clientOverrideVerified:true},now);assert(data.cases.every(item=>item.clientId==='office-b'));assert.equal(data.nativeImports[0].sourceClientId,'office-a');
+ assert.throws(()=>importReviewedJob(data,job,{...options,clientOverrideVerified:true},now),/another client/);
+});

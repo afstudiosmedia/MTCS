@@ -136,6 +136,7 @@ final class OfflineOcr {
     interface Progress {void update(JSONObject job)throws Exception;}
     static void process(SecureDocuments store,JSONObject job,java.util.function.BooleanSupplier cancelled,Progress progress)throws Exception {
         String id=job.getString("documentId");JSONArray pages=job.getJSONArray("pages");
+        job.put("recognitionVersion",3);
         TextRecognizer recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         try {
             if(isPdf(store,id)){
@@ -147,9 +148,10 @@ final class OfflineOcr {
                         JSONObject direct=null;
                         if(android.os.Build.VERSION.SDK_INT>=35)try{direct=embedded(renderer,page);}catch(Exception unavailable){/* PDF text/form APIs are optional; use bundled OCR. */}
                         JSONObject result;
-                        if(direct!=null&&direct.optBoolean("textOnly")){
-                            result=direct;Bitmap thumb=render(renderer,page,600);try{result.put("fingerprint",fingerprint(thumb));}finally{thumb.recycle();}
-                        }else{
+                        // Text extraction can expose only header bounds while the filled
+                        // service line has no usable geometry. Always recognize the rendered
+                        // page as well; partial embedded text must not suppress local OCR.
+                        {
                             int edge=Math.max(1000,Math.min(3200,job.optInt("ocrEdge",2400)));
                             result=rasterPage(renderer,recognizer,page,edge,cancelled);
                             double score=result.optDouble("confidence",-1);
@@ -157,7 +159,7 @@ final class OfflineOcr {
                                 JSONObject detailed=rasterPage(renderer,recognizer,page,3200,cancelled);
                                 if(detailed.optString("text").length()>result.optString("text").length())result=detailed;
                             }
-                            if(direct!=null){result.put("embeddedText",direct.optString("text")).put("embeddedLines",direct.getJSONArray("lines")).put("formFields",direct.getJSONArray("formFields"));}
+                            if(direct!=null){result.put("embeddedText",direct.optString("text")).put("embeddedLines",direct.getJSONArray("lines")).put("formFields",direct.getJSONArray("formFields")).put("engine","ocr+pdf-text");}
                         }
                         pages.put(result);
                         progress.update(job);

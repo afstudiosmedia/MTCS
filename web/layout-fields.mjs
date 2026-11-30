@@ -38,6 +38,7 @@ function valid(key,value){
   value=String(value||'').trim();
   if(!value||value.length>1000||/\b(?:defendant|respondent|plaintiff|petitioner)\s*[:：]/i.test(value))return '';
   if(['party','plaintiff'].includes(key)&&(!/\p{L}/u.test(value)||/\b(?:court|warrant|summons|attorney|address|hearing|petition|complaint|verified|versus|vs)\b|\s+v\.?\s+/i.test(value)))return '';
+  if(['party','plaintiff'].includes(key)&&/^(?:(?:this|that|your|you|i|pursuant|personally|delivered|within)\b|at least\b)/i.test(value))return '';
   if(key==='caseNumber'&&!/\d/.test(value))return '';
   return extractCaseFields(`${canonical[key]}: ${value}`).suggested[key]||'';
 }
@@ -54,7 +55,25 @@ function nodesFor(page){
     if(groups.length>1)for(const group of groups)nodes.push({...line,text:group.map(w=>w.text).join(' '),box:[Math.min(...group.map(w=>w.box[0])),Math.min(...group.map(w=>w.box[1])),Math.max(...group.map(w=>w.box[2])),Math.max(...group.map(w=>w.box[3]))]});
     else nodes.push({...line,text:compact(line.text)});
   }
-  const seen=new Set();return nodes.filter(node=>{const key=normalized(node.text)+'|'+node.box.map(n=>Math.round(n/3)).join(',');if(seen.has(key))return false;seen.add(key);return !!node.text;}).sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
+  const seen=new Set(),unique=nodes.filter(node=>{const key=(node.source||'')+'|'+normalized(node.text)+'|'+node.box.map(n=>Math.round(n/3)).join(',');if(seen.has(key))return false;seen.add(key);return !!node.text;}).sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
+  // PdfRenderer may return individual words or short runs rather than full lines.
+  // Rejoin only aligned runs with ordinary word spacing, keeping columns apart.
+  const rows=[];
+  for(const node of unique){
+    const middle=(node.box[1]+node.box[3])/2,h=node.box[3]-node.box[1];
+    const row=rows.find(row=>row.source===node.source&&Math.abs(row.middle-middle)<=Math.max(2,Math.min(row.height,h)*.4));
+    if(row)row.nodes.push(node);else rows.push({middle,height:h,source:node.source,nodes:[node]});
+  }
+  const joined=[];
+  for(const row of rows){let current=null;
+    for(const node of row.nodes.sort((a,b)=>a.box[0]-b.box[0])){
+      const gap=current?node.box[0]-current.box[2]:Infinity;
+      if(current&&gap>=0&&gap<=Math.max(14,(node.box[3]-node.box[1])*1.7)){
+        current={...current,text:current.text+' '+node.text,box:[current.box[0],Math.min(current.box[1],node.box[1]),node.box[2],Math.max(current.box[3],node.box[3])]};joined[joined.length-1]=current;
+      }else{current={...node};joined.push(current);}
+    }
+  }
+  return joined.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
 }
 
 export function extractScannedFields(page){
@@ -142,10 +161,10 @@ export function extractScannedFields(page){
         node.box[0]>=anchor.box[2]-3&&Math.abs((node.box[1]+node.box[3]-anchor.box[1]-anchor.box[3])/2)<h*.75||
         label(anchor.text)?.combined&&node.box[3]<=anchor.box[1]+3&&anchor.box[1]-node.box[3]<h*2.5&&node.box[2]>anchor.box[0]&&node.box[0]<anchor.box[2]
       ));
-      if(inline)values.push({...anchor,text:inline});
+      if(inline)values.push({...anchor,text:inline,inlineValue:true});
       for(const node of values){let fields=pair(node.text);
         if(!fields&&valid('party',node.text)){
-          const below=nodes.filter(item=>item.box[1]>=node.box[3]-3&&item.box[1]-node.box[3]<h*6&&Math.abs(item.box[0]-node.box[0])<55);
+          const below=nodes.filter(item=>item.box[1]>=node.box[3]-3&&item.box[1]-node.box[3]<h*6&&(Math.abs(item.box[0]-node.box[0])<55||node.inlineValue&&item.box[0]>=node.box[0]&&item.box[0]<=node.box[2]+30));
           const first=below.find(item=>street.test(item.text));
           if(first)fields=pair(node.text+'\n'+addressAt(first,below));
         }
@@ -154,13 +173,20 @@ export function extractScannedFields(page){
         add('servedUpon',fields.party,node,'Service recipient block',6);
       }
     }
-    // Older saved scans can lack positions. Use only an unambiguous combined line.
-    if(!nodes.length&&/NOTICE TO\s*[:：]/i.test(text)&&/name and address of (?:the )?defendant/i.test(text)){
-      const pairs=text.split('\n').map(value=>pair(value.replace(/^NOTICE TO\s*[:：]\s*/i,''))).filter(Boolean);
-      if(pairs.length===1)for(const key of ['party','address','servedUpon'])add(key,key==='servedUpon'?pairs[0].party:pairs[0][key],null,'Service recipient block',6);
+    // A PDF can have header positions but no bounds for its filled service line.
+    // Recover the combined value only when explicit service labels and one unique
+    // name/address pair exist; duplicate embedded/OCR copies count as one pair.
+    if(!candidates.get('servedUpon')?.length&&/NOTICE TO\s*[:：]/i.test(text)&&/name and address of (?:the )?defendant/i.test(text)){
+      const pairs=new Map();
+      for(const value of text.split('\n')){const fields=pair(value.replace(/^NOTICE TO\s*[:：]\s*/i,''));if(fields)pairs.set(normalized(fields.party+'|'+fields.address),fields);}
+      const lines=text.split('\n').map(line=>line.trim()).filter(Boolean);
+      for(let i=0;i<lines.length;i++)if(/^NOTICE TO\s*[:：]\s*$/i.test(lines[i])){
+        const fields=pair(lines.slice(i+1,i+5).join('\n'));if(fields)pairs.set(normalized(fields.party+'|'+fields.address),fields);
+      }
+      if(pairs.size===1){const fields=pairs.values().next().value;for(const key of ['party','address','servedUpon'])add(key,key==='servedUpon'?fields.party:fields[key],null,'Service text with incomplete positions',5);}
     }
     if(!candidates.has('caseNumber')&&/court case number/i.test(text)&&context.caseReferences.length===1)add('caseNumber',context.caseReferences[0],null,'Service instrument case number',5);
-    for(const node of nodes.length?nodes:text.split('\n').map(text=>({text}))){
+    for(const node of [...nodes,...text.split('\n').map(text=>({text}))]){
       if(node.box&&node.box[1]>300)continue;
       const caption=node.text.match(/^(.{3,100}?)\s+(?:VS\.?|VERSUS|V\.)\s+(.{3,100}?)$/i);
       if(!caption||!valid('party',caption[1])||!valid('party',caption[2]))continue;
@@ -176,6 +202,7 @@ export function extractScannedFields(page){
   for(const key of new Set([...Object.keys(baseline.suggested),...baseline.conflicts,...candidates.keys()])){
     const found=candidates.get(key)||[];
     if(!found.length){
+      if(['party','plaintiff'].includes(key)&&baseline.suggested[key]&&!valid(key,baseline.suggested[key]))continue;
       // Flattened block order can put a plaintiff's name after a defendant label.
       // Once positioned role labels exist, do not fall back to that unsafe order.
       if(['party','address'].includes(key)&&roles.some(entry=>entry.field.role==='party'))continue;

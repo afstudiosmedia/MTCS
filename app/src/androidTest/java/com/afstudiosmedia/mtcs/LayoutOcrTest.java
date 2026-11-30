@@ -33,10 +33,10 @@ public class LayoutOcrTest {
         boolean words=false;for(int i=0;i<page.getJSONArray("lines").length();i++)if(page.getJSONArray("lines").getJSONObject(i).optJSONArray("words")!=null&&page.getJSONArray("lines").getJSONObject(i).getJSONArray("words").length()>0)words=true;
         assertTrue(words);
     }
-    @Test public void digitalPdfUsesEmbeddedTextRatherThanRephotographingIt()throws Exception {
-        JSONObject page=scan("vector");assertEquals("pdf-text",page.getString("engine"));assertTrue(page.getString("text").contains("Jordan Example"));
+    @Test public void digitalPdfKeepsEmbeddedTextAndRecognizesRenderedFields()throws Exception {
+        JSONObject page=scan("vector");assertEquals("ocr+pdf-text",page.getString("engine"));assertTrue(page.getString("embeddedText").contains("Jordan Example"));assertTrue(page.getString("text").contains("Jordan"));
     }
     @Test public void filledPdfReadsActualWidgetLabelsAndValues()throws Exception {
-        JSONObject page=scan("form");assertEquals("pdf-text",page.getString("engine"));assertTrue(page.getJSONArray("formFields").length()>=3);
+        JSONObject page=scan("form");assertEquals("ocr+pdf-text",page.getString("engine"));assertTrue(page.getJSONArray("formFields").length()>=3);
     }
 }

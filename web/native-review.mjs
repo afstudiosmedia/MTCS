@@ -41,6 +41,10 @@ export function combineSingleRows(rows,keepFirst=false){
 export function recognizedRows(job) {
   return job.pages.map(recognizePage);
 }
+export function needsOcrRefresh(rows){
+  const active=rows.filter(row=>!row.ignored),first=combineSingleRows(active)[0];
+  return active.some(row=>row.engine==='pdf-text')&&(!first?.party||!first?.address)&&!active.some(row=>row.editedFields?.some(key=>['party','address'].includes(key)));
+}
 export function fillMissingRecognizedFields(rows, job, fields,mode='batch') {
   const parsed=recognizedRows(job),recognized=new Map((mode==='single'?combineSingleRows(parsed):parsed).map(row=>[row.page,row]));
   return rows.map(row=>{

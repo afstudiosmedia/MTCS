@@ -53,10 +53,11 @@ try{
  await page.locator('#native-label').selectOption('Assignments');await page.getByRole('button',{name:'Check assignments now'}).click();await page.getByText('Fictional assignments',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Import fictional-50.pdf'}).click();await page.getByRole('heading',{name:'Detainer Batch Review'}).waitFor();
  assert.equal(await page.locator('#native-client').inputValue(),client);assert.equal(await page.locator('[name="1-caseNumber"]').inputValue(),'26-FAKE-001');
+ await page.locator('[name="1-party"]').fill('Verified fictional recipient');
  await page.locator('[name="expected"]').fill('50');await page.getByRole('button',{name:'Recheck page matches'}).click();await page.getByText('Counts and page pairing reconciled.').waitFor();
  await page.locator('#native-verified').check();await page.getByRole('button',{name:'Approve validated batch'}).click();await page.getByText('50 reviewed cases saved.').waitFor();
  await page.locator('#closeDialog').click();await page.locator('#nav [data-view="cases"]').click();await page.getByRole('searchbox').fill('26-FAKE-');assert.equal(await page.locator('.case-row').count(),50);
- await page.getByRole('button',{name:'26-FAKE-001',exact:true}).click();await page.getByRole('button',{name:'Original document / print packet 1'}).click();await page.getByRole('heading',{name:'Original document pages'}).waitFor();
+ await page.getByRole('button',{name:'26-FAKE-001',exact:true}).click();await page.getByText('Verified fictional recipient',{exact:true}).waitFor();await page.getByRole('button',{name:'Original document / print packet 1'}).click();await page.getByRole('heading',{name:'Original document pages'}).waitFor();
  await page.getByRole('button',{name:'Print / save packet PDF'}).click();
  await page.waitForFunction(()=>window.nativeTest.requests.some(r=>r.operation==='intake-print'&&JSON.stringify(r.pages)==='[1,2]'));
  await page.locator('#closeDialog').click();await page.locator('#nav [data-view="settings"]').click();await page.getByRole('button',{name:'Configure work reminders'}).click();await page.locator('[name="enabled"]').check();await page.getByRole('button',{name:'Save reminders'}).click();await page.getByText('Work reminders saved.').waitFor();

@@ -49,28 +49,34 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           test -c /dev/kvm
           sudo chmod 666 /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/mtcs-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           printf 'no\n' | avdmanager create avd --force --name mtcs-ci --package 'system-images;android-35;default;x86_64' --device 'Nexus 5'
-          emulator -avd mtcs-ci -no-window -no-audio -no-boot-anim -no-snapshot -accel on -gpu swiftshader_indirect -memory 2048 -cores 2 > emulator.log 2>&1 &
+          printf '\ndisk.dataPartition.size=2G\n' >> "$ANDROID_AVD_HOME/mtcs-ci.avd/config.ini"
+          adb start-server
+          emulator -avd mtcs-ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -accel on -gpu swiftshader_indirect -memory 3072 -cores 2 > >(tee emulator.log) 2>&1 &
           mtcs_emulator_pid=$!
           trap 'kill "$mtcs_emulator_pid" 2>/dev/null || true' EXIT
-          adb wait-for-device
           mtcs_booted=no
           for mtcs_attempt in $(seq 1 180); do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then mtcs_booted=yes; break; fi
+            if ! kill -0 "$mtcs_emulator_pid" 2>/dev/null; then cat emulator.log; exit 1; fi
+            if [ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then mtcs_booted=yes; break; fi
             sleep 1
           done
-          test "$mtcs_booted" = yes
-          adb install -r app/build/outputs/apk/debug/app-debug.apk
-          adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell svc wifi disable
-          adb shell svc data disable
-          adb shell settings put global airplane_mode_on 1
+          if [ "$mtcs_booted" != yes ]; then cat emulator.log; exit 1; fi
+          adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
+          adb -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb -s emulator-5554 shell svc wifi disable
+          adb -s emulator-5554 shell svc data disable
+          adb -s emulator-5554 shell settings put global airplane_mode_on 1
           mtcs_offline=no
           for mtcs_attempt in $(seq 1 30); do
-            if adb shell dumpsys connectivity | grep -q 'Active default network: none'; then mtcs_offline=yes; break; fi
+            if adb -s emulator-5554 shell dumpsys connectivity | grep -q 'Active default network: none'; then mtcs_offline=yes; break; fi
             sleep 1
           done
           test "$mtcs_offline" = yes
           echo 'Verified: emulator has no active default network.'
-          adb shell am instrument -w com.afstudiosmedia.mtcs.test/androidx.test.runner.AndroidJUnitRunner | tee native-test-result.txt
+          adb -s emulator-5554 shell am instrument -w com.afstudiosmedia.mtcs.test/androidx.test.runner.AndroidJUnitRunner | tee native-test-result.txt
+          adb -s emulator-5554 exec-out run-as com.afstudiosmedia.mtcs cat cache/fictional-ocr-result.json > fictional-ocr-result.json
           grep -q 'OK (4 tests)' native-test-result.txt
+          node tests/review-native-ocr-result.mjs fictional-ocr-result.json

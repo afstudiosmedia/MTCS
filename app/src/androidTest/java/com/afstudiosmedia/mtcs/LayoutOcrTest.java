@@ -51,4 +51,15 @@ public class LayoutOcrTest {
             store.delete(id);assertFalse(store.exists(id));store.delete(id);assertFalse(store.exists(id));
         }finally{SecureArchive.delete(store.directory());store.close();java.util.Arrays.fill(key,(byte)0);}
     }
+    @Test public void differentFieldCropsReadDifferentContent()throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();byte[] key=new byte[32];new java.security.SecureRandom().nextBytes(key);
+        SecureDocuments store=new SecureDocuments(context,key);String id="doc-"+UUID.randomUUID();
+        try{
+            try(InputStream input=InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("layout-vector.pdf")){store.importStream(input,id,()->false);}
+            String plaintiff=OfflineOcr.readField(store,id,1,new JSONArray().put(40).put(230).put(500).put(260),0,()->false).getString("text");
+            String recipient=OfflineOcr.readField(store,id,1,new JSONArray().put(520).put(230).put(980).put(260),0,()->false).getString("text");
+            String address=OfflineOcr.readField(store,id,1,new JSONArray().put(520).put(263).put(980).put(360),0,()->false).getString("text");
+            assertTrue(plaintiff.contains("Fictional"));assertTrue(recipient.contains("Jordan"));assertTrue(address.contains("123"));assertNotEquals(plaintiff,recipient);assertNotEquals(recipient,address);
+        }finally{SecureArchive.delete(store.directory());store.close();java.util.Arrays.fill(key,(byte)0);}
+    }
 }

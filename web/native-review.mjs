@@ -15,14 +15,16 @@ export function restoreReviewedRows(rows,saved=[]){
     const result={...row,ignored:!!old.ignored,side:old.side||row.side,editedFields:edited,evidence:{...row.evidence}};
     for(const key of REVIEW_FIELDS)if(edited.includes(key)){
       result[key]=old[key]||'';result.conflicts=result.conflicts.filter(field=>field!==key);
-      result.evidence[key]=old.evidence?.[key]&&!old.editedFields?.includes(key)?old.evidence[key]:{page:row.page,method:'Saved review value',text:result[key]};
+      result.evidence[key]={page:row.page,...row.evidence?.[key],...old.evidence?.[key],method:'Saved review value',text:result[key]};
     }
+    for(const key of REVIEW_FIELDS)if(old.evidence?.[key]?.cropBox)result.evidence[key]={...result.evidence[key],page:old.evidence[key].page,cropBox:old.evidence[key].cropBox};
     return result;
   });
 }
 export function combineSingleRows(rows,keepFirst=false){
   const result=rows.map(row=>({...row,evidence:{...row.evidence},conflicts:[...(row.conflicts||[])]})),active=result.filter(row=>!row.ignored),first=active[0];
   if(!first)return result;
+  const regions=Object.fromEntries(Object.entries(first.evidence||{}).filter(([,value])=>value.cropBox));
   const context=packetContext(active);
   for(const key of REVIEW_FIELDS){
     if(first.editedFields?.includes(key)||keepFirst&&String(first[key]||'').trim())continue;
@@ -34,6 +36,7 @@ export function combineSingleRows(rows,keepFirst=false){
     if(values.size===1){const {row,value}=values.values().next().value;first[key]=value;first.evidence[key]=row.evidence?.[key]||{page:row.page,method:'Other page in this assignment',text:value};first.conflicts=first.conflicts.filter(field=>field!==key);}
     else if(values.size>1){first[key]='';if(!first.conflicts.includes(key))first.conflicts.push(key);}
   }
+  for(const [key,value]of Object.entries(regions))first.evidence[key]={...first.evidence[key],page:value.page,cropBox:value.cropBox};
   first.caseReferences=context.references;
   return result;
 }

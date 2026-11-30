@@ -1,3 +1,4 @@
+import {fieldRegion,selectionBox,validRegion} from './field-region.mjs';
 import {queueDocumentDeletion} from './records.mjs';
 import { recognizedRows, importReviewedJob, fillMissingRecognizedFields, inferredReviewMode, combineSingleRows, restoreReviewedRows, needsOcrRefresh } from './native-review.mjs';
 import { reconcilePages } from './detainers.mjs';
@@ -6,7 +7,7 @@ import { extractCaseFields } from './intake.mjs';
 export function createNativeIntake(host) {
   const {getData,change,send,modal,toast,esc,clientLabel,reviewText}=host;
   let sequence=0,epoch=0,ready=false,unlocking=null,currentJob=null,rows=[],messages=[],cursor='',mailbox='',labels=[],processing=false,messagesContext=null,ocrEdge=2400;
-  const pending=new Map();
+  const pending=new Map(),fieldReaders=new Map();
   let externalCount=0,externalError='',externalImporting=false;
   const button=(label,action,id='')=>`<button type="button" class="button" data-native-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
   const input=(label,name,value='',type='text')=>`<div class="form-field"><label>${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}"></label></div>`;
@@ -104,7 +105,7 @@ export function createNativeIntake(host) {
   }
   const fieldNames=[['Case number','caseNumber'],['Person to serve / respondent','party'],['Service address','address'],['Court','court'],['County','county'],['State','state'],['Plaintiff','plaintiff'],['Caption plaintiff / petitioner','captionPlaintiff'],['Caption defendant / respondent','captionDefendant'],['To be served upon','servedUpon'],['Document type','documentType'],['Assignment date','assignedOn'],['Court date','courtDate'],['Service deadline','deadline']];
   function showReview(job){
-    currentJob=job;rows=restoreReviewedRows(recognizedRows(job),job.reviewRows||[]);
+    fieldReaders.clear();currentJob=job;rows=restoreReviewedRows(recognizedRows(job),job.reviewRows||[]);
     if(needsOcrRefresh(rows)){void process(job,true);return;}
     const inferred=inferredReviewMode(rows),refreshSingle=inferred==='single'&&rows.some(row=>row.serviceInstrument&&!/detainer/i.test(row.serviceInstrument))&&Number(job.reviewConfig?.expected||0)<=1;
     const mode=refreshSingle||job.reviewConfig?.mode==='batch'&&!Number(job.reviewConfig.expected)?inferred:job.reviewConfig?.mode||inferred;
@@ -173,17 +174,54 @@ export function createNativeIntake(host) {
     const updating=!!document.getElementById('native-update').value;
     await rpc('save-job',{id:currentJob.id,state:mode==='single'||imported>=expected?'reviewed':'partial',clientId,reviewRows:rows,reviewConfig:{clientId,expected,mode}});await home();toast(`${result.created} reviewed case${result.created===1?'':'s'} ${updating?'updated':'saved'}.`);
   }
+  function readerCurrent(reader){return !!reader&&fieldReaders.get(reader.targetPage)===reader&&reader.epoch===epoch&&getData()&&reader.target.isConnected&&document.getElementById('native-review')?.elements[`${reader.targetPage}-retry-field`]?.value===reader.key;}
+  function rememberRegion(reader){
+    if(!validRegion(reader.box))return;
+    const row=rows.find(item=>item.page===Number(reader.targetPage));row.evidence[reader.key]={...row.evidence[reader.key],page:reader.sourcePage,cropBox:[...reader.box]};
+  }
+  function drawRegion(reader){
+    const overlay=reader.target.querySelector('.field-crop-box'),box=reader.box,stage=reader.target.querySelector('.field-crop-stage');
+    if(!overlay)return;
+    overlay.hidden=!box;if(box){overlay.style.left=box[0]/10+'%';overlay.style.top=box[1]/10+'%';overlay.style.width=(box[2]-box[0])/10+'%';overlay.style.height=(box[3]-box[1])/10+'%';}
+    stage.classList.toggle('selecting',reader.armed);
+    reader.target.querySelector('[data-native-action="run-field"]').disabled=!box||reader.working||!reader.image?.naturalWidth;
+    reader.target.querySelector('[data-native-action="select-field-area"]').disabled=!reader.image?.naturalWidth;
+    reader.target.querySelector('.field-region-status').textContent=reader.armed?'Drag across the field on the image.':box?'Highlighted area will be read. Adjust it if needed.':'No field area is known. Select it on the image or enter its edges below.';
+    for(const [i,name]of ['left','top','right','bottom'].entries())reader.target.querySelector(`[name="${reader.targetPage}-crop-${name}"]`).value=box?Math.round(box[i])/10:'';
+  }
+  function invalidateReader(reader){reader.version++;reader.working=false;reader.result=null;reader.target.querySelector('.field-read-result').replaceChildren();}
+  async function loadFieldPage(reader){
+    invalidateReader(reader);const version=reader.version;reader.image=null;reader.target.querySelector('.field-crop-stage').innerHTML='<p>Loading original page…</p>';
+    reader.target.querySelector('[data-native-action="run-field"]').disabled=true;reader.target.querySelector('[data-native-action="select-field-area"]').disabled=true;
+    const result=await rpc('preview',{documentId:currentJob.documentId,page:reader.sourcePage});if(!readerCurrent(reader)||version!==reader.version)return;
+    const stage=reader.target.querySelector('.field-crop-stage');stage.innerHTML=`<img alt="Select ${esc(reader.label)} on original page ${reader.sourcePage}" draggable="false" src="data:image/jpeg;base64,${esc(result.image)}"><div class="field-crop-box" hidden></div>`;reader.image=stage.querySelector('img');
+    const ready=()=>{if(readerCurrent(reader)){stage.style.width=`min(100%, ${55*reader.image.naturalWidth/reader.image.naturalHeight}vh)`;drawRegion(reader);}};reader.image.addEventListener('load',ready);if(reader.image.naturalWidth)ready();
+    const point=event=>{const rect=reader.image.getBoundingClientRect();return [(event.clientX-rect.left)*1000/rect.width,(event.clientY-rect.top)*1000/rect.height];};
+    stage.addEventListener('pointerdown',event=>{if(!reader.armed||!reader.image.naturalWidth)return;event.preventDefault();reader.anchor=point(event);stage.setPointerCapture(event.pointerId);invalidateReader(reader);reader.box=null;drawRegion(reader);});
+    stage.addEventListener('pointermove',event=>{if(!reader.anchor)return;reader.box=selectionBox(reader.anchor,point(event));drawRegion(reader);});
+    const end=event=>{if(!reader.anchor)return;reader.box=selectionBox(reader.anchor,point(event));reader.anchor=null;reader.armed=false;rememberRegion(reader);drawRegion(reader);};
+    stage.addEventListener('pointerup',end);stage.addEventListener('pointercancel',()=>{reader.anchor=null;reader.armed=false;drawRegion(reader);});drawRegion(reader);
+  }
   async function readField(page){
-    rows=readRows();const row=rows.find(item=>item.page===Number(page)),form=document.getElementById('native-review'),key=form.elements[`${page}-retry-field`].value,region=row.evidence?.[key]?.box;
-    const box=region?[Math.max(0,region[0]-15),Math.max(0,region[1]-8),Math.min(1000,Math.max(region[2]+150,region[0]+300)),Math.min(1000,region[3]+(key==='address'?65:25))]:[0,0,1000,450];
-    const sourcePage=row.evidence?.[key]?.page||Number(page),source=rows.find(item=>item.page===sourcePage)||row;
-    const target=document.getElementById('field-read-'+page),ticket=epoch;target.textContent='Reading the original field region at higher detail…';
-    const result=await rpc('read-field',{documentId:currentJob.documentId,page:sourcePage,box,rotation:row.evidence?.[key]?.source==='pdf-text'?0:source.rotation||0});if(ticket!==epoch||!getData()||!target.isConnected)return;
-    target.dataset.field=key;target.dataset.sourcePage=String(sourcePage);target.innerHTML=`<p>Original source page ${sourcePage}</p><img alt="Field region from original page ${sourcePage}" style="max-width:100%;height:auto" src="data:image/jpeg;base64,${esc(result.image)}"><label>Check spelling and keep only this field’s value<textarea name="${page}-field-read-text">${esc(result.text||'')}</textarea></label>${button('Use corrected field text','apply-field',String(page))}`;
+    rows=readRows();const row=rows.find(item=>item.page===Number(page)),form=document.getElementById('native-review'),key=form.elements[`${page}-retry-field`].value,region=fieldRegion(currentJob,row,key),label=fieldNames.find(([,name])=>name===key)?.[0]||key;
+    const target=document.getElementById('field-read-'+page),reader={targetPage:String(page),key,label,sourcePage:region.page,box:region.box,target,epoch,version:0,armed:false};fieldReaders.set(String(page),reader);
+    target.innerHTML=`<h4>${esc(label)} · select the original field area</h4><label>Original source page<select name="${page}-crop-page">${currentJob.pages.map(item=>`<option value="${item.page}" ${item.page===region.page?'selected':''}>Page ${item.page}</option>`).join('')}</select></label><p class="field-region-status"></p><div class="field-crop-stage"></div><div class="inline-actions">${button('Select area on image','select-field-area',String(page))}${button('Read selected area','run-field',String(page))}</div><details><summary>Adjust selection edges (%)</summary><div class="form-grid">${['left','top','right','bottom'].map(name=>input(name,`${page}-crop-${name}`,'','number')).join('')}</div></details><div class="field-read-result"></div>`;
+    target.querySelector('[data-native-action="run-field"]').disabled=true;
+    target.querySelector(`[name="${page}-crop-page"]`).addEventListener('change',async event=>{reader.sourcePage=Number(event.target.value);reader.box=null;reader.armed=false;try{await loadFieldPage(reader);}catch(error){if(readerCurrent(reader))toast(error.message);}});
+    for(const input of target.querySelectorAll('input[type="number"]')){input.min='0';input.max='100';input.step='0.1';input.addEventListener('change',()=>{invalidateReader(reader);const values=['left','top','right','bottom'].map(name=>target.querySelector(`[name="${page}-crop-${name}"]`).value);reader.box=values.every(value=>value!=='')?selectionBox(values.slice(0,2).map(value=>Number(value)*10),values.slice(2).map(value=>Number(value)*10)):null;rememberRegion(reader);drawRegion(reader);});}
+    await loadFieldPage(reader);
+  }
+  async function runField(page){
+    const reader=fieldReaders.get(String(page));if(!reader||!readerCurrent(reader)||!validRegion(reader.box))throw new Error('Select this field’s area on the original page first.');
+    invalidateReader(reader);reader.working=true;const version=reader.version,box=[...reader.box],source=currentJob.pages.find(item=>item.page===reader.sourcePage);rememberRegion(reader);drawRegion(reader);
+    const target=reader.target.querySelector('.field-read-result');target.textContent='Reading the selected area…';
+    try{const result=await rpc('read-field',{documentId:currentJob.documentId,page:reader.sourcePage,box,rotation:source?.rotation||0,field:reader.key});if(!readerCurrent(reader)||reader.version!==version)return;
+      reader.result={version,box,text:result.text||''};target.innerHTML=`<p>${esc(reader.label)} · original page ${reader.sourcePage}</p><img alt="Selected ${esc(reader.label)} area" style="max-width:100%;height:auto" src="data:image/jpeg;base64,${esc(result.image)}"><label>Review only this field’s text<textarea name="${page}-field-read-text">${esc(result.text||'')}</textarea></label>${button('Use corrected field text','apply-field',String(page))}`;
+    }finally{if(readerCurrent(reader)&&reader.version===version){reader.working=false;drawRegion(reader);}}
   }
   function applyField(page){
-    const target=document.getElementById('field-read-'+page),key=target?.dataset.field,form=document.getElementById('native-review');if(!key)return;
-    form.elements[`${page}-${key}`].value=form.elements[`${page}-field-read-text`].value.trim().replace(/\s*\n\s*/g,key==='address'?', ':' ');rows=readRows();rows.find(row=>row.page===Number(page)).evidence[key]={page:Number(target.dataset.sourcePage),method:'Reviewed field-region text',text:form.elements[`${page}-${key}`].value};reconcile();toast('Field text applied. Verify before saving.');
+    const reader=fieldReaders.get(String(page));if(!readerCurrent(reader)||!reader.result||reader.result.version!==reader.version)throw new Error('Read the selected field area again before applying it.');
+    const form=document.getElementById('native-review'),key=reader.key;form.elements[`${page}-${key}`].value=form.elements[`${page}-field-read-text`].value.trim().replace(/\s*\n\s*/g,key==='address'?', ':' ');rows=readRows();const row=rows.find(row=>row.page===Number(page));row.evidence[key]={...row.evidence[key],page:reader.sourcePage,cropBox:[...reader.result.box],method:'Reviewed selected field area',text:form.elements[`${page}-${key}`].value};reconcile();toast('Field text applied. Verify before saving.');
   }
   async function preview(page){const image=await rpc('preview',{documentId:currentJob.documentId,page:Number(page)}),target=document.getElementById('native-page-'+page);if(target){target.closest('details').open=true;target.innerHTML=`<img alt="Original page ${page}" style="width:100%;height:auto" src="data:image/jpeg;base64,${image.image}">`;}}
   async function gmail(){
@@ -218,6 +256,7 @@ export function createNativeIntake(host) {
   async function disconnect(email,revoke){await rpc('disconnect',{email,revoke});await change(data=>{data.gmailAccounts=(data.gmailAccounts||[]).filter(a=>a.email!==email);});await gmail();}
   async function packet(document){await unlock();modal('Original document pages',`<p>${esc(document.filename)}</p><div class="inline-actions">${document.pages.length<=10?button('Print / save packet PDF','packet-print'):''}${document.jobId?button('Delete document from MTCS','delete-document',document.jobId):''}</div>${document.pages.map(page=>`<details class="attempt-item"><summary>Original page ${page}</summary>${button('Display original page','preview',String(page))}<div id="native-page-${page}"></div></details>`).join('')}`);currentJob={documentId:document.documentId};currentJob.packet=document;}
   document.addEventListener('change',event=>{
+    if(/-retry-field$/.test(event.target.name||'')){const page=event.target.name.split('-')[0];fieldReaders.delete(page);const target=document.getElementById('field-read-'+page);if(target)target.replaceChildren();}
     if(event.target.id==='native-detail')ocrEdge=Number(event.target.value)||2400;
     if(event.target.id==='native-mode'){rows=readRows();if(event.target.value==='single'){rows=combineSingleRows(rows);writeRows();}reconcile();}
     if(['native-client','native-label'].includes(event.target.id)&&document.getElementById('native-account')){
@@ -227,7 +266,7 @@ export function createNativeIntake(host) {
   document.addEventListener('click',event=>{
     const target=event.target.closest('[data-native-action]');if(!target||!getData())return;
     event.preventDefault();const action=target.dataset.nativeAction,id=target.dataset.id;
-    const actions={home,gmail,connect,'read-field':()=>readField(id),'apply-field':()=>applyField(id),'delete-document':()=>deleteDocument(id),'retry-delete':()=>finishDocumentDeletion(getData().pendingDocumentDeletes.find(item=>item.jobId===id)),'external-import':importExternal,'external-clear':clearExternal,pick:()=>pick(false),camera:()=>pick(true),job:()=>job(id),cancel:()=>rpc('cancel'),preview:()=>preview(id),reconcile,'fill-missing':fillMissing,reprocess,'use-text':()=>useText(id),
+    const actions={home,gmail,connect,'read-field':()=>readField(id),'run-field':()=>runField(id),'select-field-area':()=>{const reader=fieldReaders.get(String(id));if(reader){invalidateReader(reader);reader.armed=true;drawRegion(reader);reader.image?.scrollIntoView({block:'center'});}},'apply-field':()=>applyField(id),'delete-document':()=>deleteDocument(id),'retry-delete':()=>finishDocumentDeletion(getData().pendingDocumentDeletes.find(item=>item.jobId===id)),'external-import':importExternal,'external-clear':clearExternal,pick:()=>pick(false),camera:()=>pick(true),job:()=>job(id),cancel:()=>rpc('cancel'),preview:()=>preview(id),reconcile,'fill-missing':fillMissing,reprocess,'use-text':()=>useText(id),
       approve:()=>approve(false),'approve-all':()=>approve(true),'save-review':async()=>{rows=readRows();await rpc('save-job',{id:currentJob.id,state:'ready',reviewRows:rows,reviewConfig:{clientId:document.getElementById('native-client').value,mode:document.getElementById('native-mode').value,expected:Number(document.querySelector('[name="expected"]').value),name:document.querySelector('[name="batchName"]').value}});toast('Review corrections saved.');},
       account:()=>accountPage(id),'save-account':saveAccount,sync:()=>sync(false),more:()=>sync(true),download:()=>download(id),disconnect:()=>disconnect(id,false),revoke:()=>disconnect(id,true),
       'email-fields':()=>{const message=messages.find(item=>item.id===id);reviewText(message.text,{mailbox,messageId:id,clientId:getData().gmailAccounts.find(a=>a.email===mailbox)?.clientId});},

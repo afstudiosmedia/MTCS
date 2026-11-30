@@ -44,6 +44,7 @@ try{
       if(request.query.startsWith('Slow'))await new Promise(resolve=>setTimeout(resolve,1000));
       result={status:'available',suggestions:[request.query.startsWith('Slow')?'999 Stale Road, Demo Town, TN 11111':'789 Example Road, Demo Town, TN 11111']};break;
      }
+     case'intake-read-field':result={text:'123 Example Lane, Demo Town, TN 11111',image:'AA=='};break;
      case'intake-jobs':result={jobs:state.jobs};break;
      case'intake-job':result=state.jobs.find(job=>job.id===request.id);break;
      case'intake-save-job':result=state.jobs.find(job=>job.id===request.id);Object.assign(result,{state:request.state,reviewRows:request.reviewRows,reviewConfig:request.reviewConfig});break;
@@ -53,7 +54,7 @@ try{
    window.postMessage('mtcs-backup-channel',origin,[channel.port2]);
   });
  });
- const page=await browser.newPage();page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const page=await browser.newPage();page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',dialog=>dialog.accept());
  await page.goto(origin+'/assets/index.html');await page.locator('#externalUnlockNotice').waitFor({state:'visible'});
  assert.equal(await page.evaluate(()=>window.nativeTest.requests.some(r=>r.operation==='intake-external-import'||r.operation==='intake-unlock')),false);
  assert(!await page.locator('#vaultScreen').textContent().then(t=>t.includes('fictional-one.pdf')));
@@ -109,6 +110,8 @@ try{
  assert.equal(await page.locator('#native-mode').inputValue(),'single');assert.equal(await page.locator('[name="1-party"]').inputValue(),'Morgan Fictional');
  assert.equal(await page.locator('[name="1-captionDefendant"]').inputValue(),'Alex Example');assert.equal(await page.locator('[name="1-caseNumber"]').inputValue(),'55-DR-2020-001234.02');
  assert((await page.locator('#native-pair-summary').textContent()).includes('55-DR-2020-001234.01'));
+ await page.locator('[name="1-retry-field"]').selectOption('address');await page.getByRole('button',{name:'Read field at higher detail',exact:true}).first().click();await page.locator('[name="1-field-read-text"]').waitFor();assert.equal(await page.evaluate(()=>window.nativeTest.requests.find(request=>request.operation==='intake-read-field').page),2);await page.getByRole('button',{name:'Use corrected field text',exact:true}).click();assert.equal(await page.locator('[name="1-address"]').inputValue(),'123 Example Lane, Demo Town, TN 11111');
+
  await page.locator('#native-client').selectOption({index:1});await page.locator('#native-verified').check();await page.getByRole('button',{name:'Save reviewed assignment'}).click();await page.getByText('1 reviewed case saved.').waitFor();
  await page.locator('#closeDialog').click();await page.getByRole('searchbox').fill('55-DR-2020-001234.02');await page.locator('.case-title').click();
  assert((await page.locator('.detail-list').textContent()).includes('Morgan Fictional vs Alex Example'));
@@ -129,7 +132,11 @@ try{
  await page.locator('#fld-recipient').fill('Taylor Fictional');await page.locator('#fld-relationship').fill('Spouse');await page.getByRole('button',{name:'Save attempt',exact:true}).click();await page.getByText(/Attempt saved/).waitFor();
  await page.locator('.case-title').click();await page.locator('[data-action="affidavit"]').click();await page.getByRole('heading',{name:'Review generated affidavit'}).waitFor();
  assert.equal(await page.locator('#fld-recipient').inputValue(),'Taylor Fictional');assert.match(await page.locator('#fld-method').inputValue(),/Sub service.*Spouse/);assert.equal(await page.locator('#fld-servedUpon').inputValue(),'Morgan Fictional');
-
+ await page.locator('#fld-server').fill('Fictional server');await page.getByRole('checkbox',{name:/I verified/}).check();await page.getByRole('button',{name:'Save affidavit draft',exact:true}).click();await page.getByRole('heading',{name:'Affidavit draft revisions'}).waitFor();
+ const printed=await page.locator('#printSheet').textContent();assert(!printed.includes('Received by:'));assert(!printed.includes('Court Date:'));assert(!printed.includes('For:'));assert(printed.includes('Recipient Name / Address:'));assert.equal(await page.locator('#printSheet .affidavit-row').count(),4);
+ await page.locator('#closeDialog').click();await page.locator('.case-title').click();await page.getByRole('button',{name:'Edit attempt',exact:true}).first().click();await page.getByRole('heading',{name:'Edit service attempt'}).waitFor();await page.locator('#fld-method').fill('Corrected delivery detail');await page.getByRole('button',{name:'Save attempt changes',exact:true}).click();await page.getByText('Attempt updated · client portal needs updating',{exact:true}).waitFor();
+ await page.locator('.case-title').click();await page.getByRole('button',{name:'Saved service documents',exact:true}).click();assert.equal(await page.getByRole('button',{name:'Print or save PDF',exact:true}).isDisabled(),true);await page.getByText(/This draft predates/).waitFor();await page.getByRole('button',{name:'Revise draft',exact:true}).click();assert.match(await page.locator('#fld-method').inputValue(),/Corrected delivery detail/);await page.locator('#closeDialog').click();await page.locator('.case-title').click();await page.getByRole('button',{name:'Saved service documents',exact:true}).click();
+ await page.getByRole('button',{name:'Delete draft',exact:true}).click();await page.getByRole('heading',{name:'Case 55-DR-2020-001234.02'}).waitFor();await page.getByRole('button',{name:'Delete attempt',exact:true}).first().click();await page.waitForFunction(()=>document.querySelectorAll('[data-action="edit-attempt"]').length===1);assert.equal(await page.getByRole('button',{name:'Edit attempt',exact:true}).count(),1);
  await page.locator('#closeDialog').click();
  await page.evaluate(()=>{window.nativeTest.jobs.push({id:'job-legacy',documentId:'doc-legacy',filename:'fictional-legacy.pdf',state:'ready',pages:[{page:1,text:'SUMMONS\nCourt Case Number: 55-DR-2020-005555.02',engine:'pdf-text'}]});window.nativeTest.share('legacy');});
  await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.waitForFunction(()=>window.nativeTest.requests.some(request=>request.operation==='intake-reprocess'&&request.id==='job-legacy'));

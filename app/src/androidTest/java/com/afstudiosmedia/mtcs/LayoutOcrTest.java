@@ -39,4 +39,16 @@ public class LayoutOcrTest {
     @Test public void filledPdfReadsActualWidgetLabelsAndValues()throws Exception {
         JSONObject page=scan("form");assertEquals("ocr+pdf-text",page.getString("engine"));assertTrue(page.getJSONArray("formFields").length()>=3);
     }
+    @Test public void fieldCropReadsTheOriginalAndDeletionIsIdempotent()throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();byte[] key=new byte[32];new java.security.SecureRandom().nextBytes(key);
+        SecureDocuments store=new SecureDocuments(context,key);String id="doc-"+UUID.randomUUID();
+        try{
+            try(InputStream input=InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("layout-vector.pdf")){store.importStream(input,id,()->false);}
+            byte[] before;try(InputStream input=store.openStream(id)){before=input.readAllBytes();}
+            JSONObject result=OfflineOcr.readField(store,id,1,new JSONArray().put(500).put(215).put(985).put(370),0,()->false);
+            assertTrue(result.getString("text").contains("Jordan"));assertFalse(result.getString("image").isEmpty());
+            try(InputStream input=store.openStream(id)){assertArrayEquals(before,input.readAllBytes());}
+            store.delete(id);assertFalse(store.exists(id));store.delete(id);assertFalse(store.exists(id));
+        }finally{SecureArchive.delete(store.directory());store.close();java.util.Arrays.fill(key,(byte)0);}
+    }
 }

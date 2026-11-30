@@ -180,4 +180,32 @@ final class OfflineOcr {
             bitmap.compress(Bitmap.CompressFormat.JPEG,85,out);return Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP);
         }finally{bitmap.recycle();}
     }
+    static JSONObject readField(SecureDocuments store,String id,int number,JSONArray bounds,int rotation,java.util.function.BooleanSupplier cancelled)throws Exception {
+        if(bounds==null||bounds.length()!=4)throw new IOException("Choose a field region first.");
+        float[] b=new float[4];for(int i=0;i<4;i++){double value=bounds.getDouble(i);if(!Double.isFinite(value))throw new IOException("Invalid field region.");b[i]=(float)Math.max(0,Math.min(1000,value));}
+        if(b[2]<=b[0]||b[3]<=b[1])throw new IOException("Choose a readable field region.");
+        Bitmap image=null;
+        if(isPdf(store,id)&&rotation==0){
+            try(ParcelFileDescriptor descriptor=store.descriptor(id);PdfRenderer renderer=new PdfRenderer(descriptor);PdfRenderer.Page page=renderer.openPage(number-1)){
+                float left=b[0]*page.getWidth()/1000,top=b[1]*page.getHeight()/1000,w=(b[2]-b[0])*page.getWidth()/1000,h=(b[3]-b[1])*page.getHeight()/1000;
+                float scale=Math.min(3200/Math.max(w,h),(float)Math.sqrt(8_000_000/(w*h)));
+                image=Bitmap.createBitmap(Math.max(1,(int)Math.ceil(w*scale)),Math.max(1,(int)Math.ceil(h*scale)),Bitmap.Config.ARGB_8888);image.eraseColor(Color.WHITE);
+                Matrix matrix=new Matrix();matrix.setScale(scale,scale);matrix.postTranslate(-left*scale,-top*scale);page.render(image,null,matrix,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            }
+        }else{
+            Bitmap original;if(isPdf(store,id)){try(ParcelFileDescriptor descriptor=store.descriptor(id);PdfRenderer renderer=new PdfRenderer(descriptor)){original=render(renderer,number,3200);}}else original=image(store,id);
+            try{
+                if(rotation!=0){Matrix matrix=new Matrix();matrix.setRotate(rotation);Bitmap rotated=Bitmap.createBitmap(original,0,0,original.getWidth(),original.getHeight(),matrix,true);if(rotated!=original)original.recycle();original=rotated;}
+                int left=Math.min(original.getWidth()-1,(int)(b[0]*original.getWidth()/1000)),top=Math.min(original.getHeight()-1,(int)(b[1]*original.getHeight()/1000));
+                image=Bitmap.createBitmap(original,left,top,Math.max(1,Math.min(original.getWidth()-left,(int)Math.ceil((b[2]-b[0])*original.getWidth()/1000))),Math.max(1,Math.min(original.getHeight()-top,(int)Math.ceil((b[3]-b[1])*original.getHeight()/1000))));
+                if(image==original)original=null;
+            }finally{if(original!=null)original.recycle();}
+        }
+        TextRecognizer recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+        try(ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            Text result=awaitRecognition(recognizer.process(InputImage.fromBitmap(image,0)),image,number,cancelled);
+            image.compress(Bitmap.CompressFormat.JPEG,92,out);
+            return new JSONObject().put("text",result.getText()).put("image",Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP));
+        }catch(PendingRecognition pending){image=null;throw pending;}finally{recognizer.close();if(image!=null)image.recycle();}
+    }
 }

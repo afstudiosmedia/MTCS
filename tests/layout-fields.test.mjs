@@ -82,3 +82,18 @@ test('explicitly updating a re-scanned existing import preserves history and doe
  const item=data.cases[0];item.attempts.push({id:'original-attempt'});options.rows[0].address='123 Fictional Lane';
  importReviewedJob(data,job,{...options,updateId:item.id},'2026-11-30T00:00:00Z');assert.equal(item.address,'123 Fictional Lane');assert.equal(item.attempts.length,1);assert.equal(item.documents.length,1);
 });
+test('reads full county, plaintiff and recipient values across large intra-field word gaps',()=>{
+ const p={page:1,text:'',lines:[line('County:',40,50,100),line('DE',200,50,40),line('KALB',300,50,100),line('PLAINTIFF',40,160,150),line('DEFENDANT',540,160,150),line('NORTH',40,190,80),line('RIVER APARTMENTS LLC',180,190,300),line('SARAH',540,190,70),line('MARIE',665,190,80),line('EXAMPLE',805,190,130)]};
+ const r=extractScannedFields(p);assert.equal(r.suggested.county,'DE KALB');assert.equal(r.suggested.plaintiff,'NORTH RIVER APARTMENTS LLC');assert.equal(r.suggested.party,'SARAH MARIE EXAMPLE');
+});
+test('joins split street and city/state/ZIP lines and wrapped uppercase party names',()=>{
+ const p={page:1,text:'',lines:[line('DEFENDANT',500,100),line('MORGAN',500,130,90),line('FICTIONAL',500,153,120),line('123 Example',500,190,130),line('Lane',690,190,70),line('Apt 4B',815,190,90),line('Demo Town,',500,215,130),line('TN 11111',690,215,150)]};
+ const r=extractScannedFields(p);assert.equal(r.suggested.party,'MORGAN FICTIONAL');assert.equal(r.suggested.address,'123 Example Lane Apt 4B, Demo Town, TN 11111');
+});
+test('completes an inline field without absorbing the next labeled field',()=>{
+ const r=extractScannedFields({page:1,text:'',lines:[line('Plaintiff: NORTH',40,100,150),line('RIVER LLC',240,100,180),line('County:',500,100,100),line('FICTIONAL',650,100,180)]});assert.equal(r.suggested.plaintiff,'NORTH RIVER LLC');assert.equal(r.suggested.county,'FICTIONAL');
+});
+test('completes inline county/plaintiff/recipient values when OCR drops label colons',()=>{
+ const result=extractScannedFields({page:1,text:'',lines:[line('County DE',40,60,170),line('KALB',275,60,100),line('Plaintiff NORTH',40,120,170),line('RIVER LLC',275,120,180),line('Recipient SARAH',500,190,180),line('MARIE EXAMPLE',740,190,210)]});
+ assert.equal(result.suggested.county,'DE KALB');assert.equal(result.suggested.plaintiff,'NORTH RIVER LLC');assert.equal(result.suggested.party,'SARAH MARIE EXAMPLE');
+});

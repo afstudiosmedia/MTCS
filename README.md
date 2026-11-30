@@ -1,12 +1,12 @@
 # MTCS Process Service Management
 
-Android-first, offline-first assignment, client, detainer, attempt, reporting, affidavit, and encrypted document management. Version 0.1.9-alpha combines rendered PDF OCR with embedded text, recovers service fields when PDF positions are incomplete, prefills attempts from case information, adds personal/sub service methods, and suggests manually entered addresses from saved records or Android’s address provider.
+Android-first, offline-first assignment, client, detainer, attempt, reporting, affidavit, and encrypted document management. Version 0.1.10-alpha reconstructs complete field lines, prefers PDF text over OCR spelling substitutions, adds a reviewed high-detail field re-read, supports document/draft deletion and attempt editing/deletion, and omits blank affidavit data fields.
 
 Android Gmail intake uses native Google authorization with `gmail.readonly`. Scanned PDF/image recognition uses bundled on-device ML Kit. Originals and page checkpoints stay encrypted on the device. Imported assignments require owner review before case creation. Android does not need a desktop OAuth client, Windows companion, OCR server, or paid cloud service.
 
 Version 0.1.6-alpha adds Android **Open with → MTCS** and **Share → MTCS** for PDF/JPEG/PNG attachments, including multiple shared files. Unlock the vault, then choose **Import shared documents** to copy originals into encrypted storage and open the existing OCR/review workflow. [Build and validation details](docs/VERIFICATION_0.1.6.md).
 
-See [Android Gmail/OCR setup, workflows, limits, signing, and validation](docs/ANDROID_GMAIL_OCR.md). Validation status is in [the current verification report](docs/VERIFICATION_0.1.9.md). The supplied failing packet passed shared-parser checks using host PDF geometry and raster OCR output. Actual Android engine/device runtime remains unverified.
+See [Android Gmail/OCR setup, workflows, limits, signing, and validation](docs/ANDROID_GMAIL_OCR.md). Validation status is in [the current verification report](docs/VERIFICATION_0.1.10.md). The supplied failing packet passed shared-parser checks using host PDF geometry and raster OCR output. Actual Android engine/device runtime remains unverified.
 
 ## Development
 

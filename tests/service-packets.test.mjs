@@ -78,7 +78,8 @@ test('partially positioned PDF text still recovers its unambiguous filled servic
 });
 test('duplicate embedded and OCR copies do not make incomplete service text ambiguous',()=>{
  const p=summons();p.embeddedText=p.text;p.lines=p.lines.slice(0,1);const r=extractScannedFields(p);assert.equal(r.suggested.party,'Morgan Fictional');
- const ambiguous={...p,text:p.text+'\nAnother Fictional, 999 Other Street, Demo Town, TN 11111'};assert.equal(extractScannedFields(ambiguous).suggested.party,undefined);
+ const extra='\nAnother Fictional, 999 Other Street, Demo Town, TN 11111';const ocrAmbiguity={...p,text:p.text+extra};assert.equal(extractScannedFields(ocrAmbiguity).suggested.party,'Morgan Fictional');
+ const ambiguous={...p,embeddedText:p.embeddedText+extra,text:p.text+extra};assert.equal(extractScannedFields(ambiguous).suggested.party,undefined);
 });
 test('fragmented PDF word runs reconstruct service name and address without merging columns',()=>{
  const p=summons();p.lines=p.lines.flatMap(node=>{const words=node.text.split(' '),step=(node.box[2]-node.box[0])/words.length;return words.map((text,i)=>({...node,text,box:[node.box[0]+i*step,node.box[1],node.box[0]+(i+1)*step-2,node.box[3]]}));});
@@ -96,4 +97,8 @@ test('old text-only scans with missing service fields refresh once without disca
 test('service instruction prose containing numbers is never treated as another name/address pair',()=>{
  const p=summons();p.lines=p.lines.filter(row=>row.box[1]<70);p.text+='\nat least 19 years of age, not a party to this proceeding\nDefendant\nthis action upon the above-named';
  const result=extractScannedFields(p);assert.equal(result.suggested.party,'Morgan Fictional');assert.equal(result.suggested.address,'123 Example Lane, Demo Town, TN 11111');
+});
+test('embedded service text wins over OCR spelling substitutions on the same filled line',()=>{
+ const p=summons();p.embeddedText=p.text;p.embeddedLines=p.lines;p.lines=p.lines.map(node=>({...node,text:node.text.replace('Morgan Fictional, 123 Example Lane','M0rgan Fictlonal, 123 Examp1e Lane'),source:'ocr'}));p.text=p.lines.map(row=>row.text).join('\n');
+ const r=extractScannedFields(p);assert.equal(r.suggested.party,'Morgan Fictional');assert.equal(r.suggested.address,'123 Example Lane, Demo Town, TN 11111');assert(!r.conflicts.includes('address'));
 });

@@ -13,7 +13,7 @@ try{
   try{await route.fulfill({body:await readFile(join(web,name)),contentType:name.endsWith('html')?'text/html':name.endsWith('css')?'text/css':/\.(mjs|js)$/.test(name)?'text/javascript':'image/png'});}catch{await route.fulfill({status:404});}
  });
  await browser.addInitScript(()=>{
-  window.nativeTest={requests:[],jobs:[]};
+  window.nativeTest={requests:[],jobs:[],deleteFailures:1};
   window.addEventListener('load',()=>{
    const channel=new MessageChannel();channel.port1.onmessage=({data})=>{
     const request=JSON.parse(data);window.nativeTest.requests.push(request);const reply=(type,value)=>channel.port1.postMessage(JSON.stringify({type,value}));
@@ -25,6 +25,8 @@ try{
      case'intake-labels':result={labels:[{id:'INBOX',name:'Inbox'},{id:'Assignments',name:'Assignments'}]};break;
      case'intake-messages':result={messages:[{id:'fictional-email',subject:'Fictional assignments',from:'Fictional Sender',text:'Case: 26-FAKE-999',attachments:[{attachmentId:'fictional-attachment',filename:'fictional-50.pdf',mimeType:'application/pdf',size:1000}]}],cursor:''};break;
      case'intake-jobs':result={jobs:window.nativeTest.jobs};break;
+     case'intake-job':result=window.nativeTest.jobs.find(job=>job.id===request.id);break;
+     case'intake-delete-job':if(window.nativeTest.deleteFailures-->0){reply('intake-rpc',JSON.stringify({ticket:request.ticket,result:{},error:'Simulated document deletion failure'}));return;}window.nativeTest.jobs=window.nativeTest.jobs.filter(job=>job.id!==request.id);result={deleted:true};break;
      case'intake-pick':case'intake-download':{
       result={id:'job-fictional',documentId:'doc-fictional',filename:'fictional-50.pdf',sha256:'test-hash',pages:[],clientId:request.clientId||'',createdAt:1,state:'pending'};
       window.nativeTest.jobs=[result];break;
@@ -41,7 +43,7 @@ try{
    window.postMessage('mtcs-backup-channel',origin,[channel.port2]);
   });
  });
- const page=await browser.newPage();page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ const page=await browser.newPage();page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>dialog.accept());
  await page.goto(origin+'/assets/index.html');
  await page.locator('#vaultPass').fill('Fictional password 123');await page.locator('#vaultConfirm').fill('Fictional password 123');await page.locator('#vaultSubmit').click();await page.locator('#appShell').waitFor({state:'visible'});
  await page.locator('#nav [data-view="settings"]').click();await page.getByRole('button',{name:'Add fictional example records'}).click();await page.getByText('Fictional examples added').waitFor();
@@ -67,6 +69,9 @@ try{
  await page.getByRole('button',{name:'26-FAKE-001',exact:true}).click();await page.getByText('Verified fictional recipient',{exact:true}).waitFor();await page.getByRole('button',{name:'Original document / print packet 1'}).click();await page.getByRole('heading',{name:'Original document pages'}).waitFor();
  await page.getByRole('button',{name:'Print / save packet PDF'}).click();
  await page.waitForFunction(()=>window.nativeTest.requests.some(r=>r.operation==='intake-print'&&JSON.stringify(r.pages)==='[1,2]'));
+ await page.getByRole('button',{name:'Delete document from MTCS',exact:true}).click();await page.getByRole('button',{name:'Retry document deletion',exact:true}).waitFor();
+ assert.equal(await page.locator('.case-row').count(),50);await page.getByRole('button',{name:'Retry document deletion',exact:true}).click();await page.waitForFunction(()=>window.nativeTest.jobs.length===0);await page.getByText('Document deleted from MTCS.',{exact:true}).waitFor();await page.getByText('No imported documents.',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>window.nativeTest.jobs.length),0);await page.locator('#closeDialog').click();await page.getByRole('button',{name:'26-FAKE-001',exact:true}).click();assert.equal(await page.getByRole('button',{name:/Original document \/ print packet/}).count(),0);
  await page.locator('#closeDialog').click();await page.locator('#nav [data-view="settings"]').click();await page.getByRole('button',{name:'Configure work reminders'}).click();await page.locator('[name="enabled"]').check();await page.getByRole('button',{name:'Save reminders'}).click();await page.getByText('Work reminders saved.').waitFor();
  for(const size of [{width:360,height:800},{width:800,height:360}]){await page.setViewportSize(size);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));}
  await page.locator('#lockNow').click();await page.locator('#vaultScreen').waitFor({state:'visible'});assert.equal(await page.locator('#content').textContent(),'');assert.equal(errors.length,0,errors.join('\n'));

@@ -11,5 +11,5 @@ export function attemptDetails(item,form){
  if(serviceMethod==='sub'&&!relationship)throw new Error('Enter the substitute recipient’s relationship or capacity.');
  const label=SERVICE_METHODS.find(([key])=>key===serviceMethod)?.[1]||'',detail=clean(form.method,300);
  const method=[serviceMethod?label:'',detail&&detail.toLowerCase()!==label.toLowerCase()?detail:'',serviceMethod==='sub'?'Relationship / capacity: '+relationship:''].filter(Boolean).join(' · ');
- return {outcome,serviceMethod,recipient:outcome==='No answer'&&recipient===defaults.recipient?'':recipient,relationship:serviceMethod==='sub'?relationship:'',method,address:clean(form.attemptAddress),intendedRecipient:defaults.recipient,caseNumber:defaults.caseNumber,court:defaults.court,documentType:defaults.documentType,notes:clean(form.notes,4000)};
+ return {outcome,serviceMethod,recipient:outcome==='No answer'&&recipient===defaults.recipient?'':recipient,relationship:serviceMethod==='sub'?relationship:'',method,details:detail,address:clean(form.attemptAddress),intendedRecipient:defaults.recipient,caseNumber:defaults.caseNumber,court:defaults.court,documentType:defaults.documentType,notes:clean(form.notes,4000)};
 }

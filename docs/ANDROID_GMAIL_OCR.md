@@ -66,6 +66,16 @@ Sub service clears the copied target from the actual recipient field and require
 
 Typing in case, attempt, or scanned-review address fields suggests saved case/attempt addresses offline. On Android, a debounced lookup also asks the device's Geocoder for matching addresses after at least five characters. Selecting a suggestion fills the field, while manual entry and edits remain available. Online lookup sends only the typed address query to the installed device provider; no other case name, client, document, or vault content is submitted. It requires no Places API key, billing setup, GPS permission, or changes to Gmail OAuth. Availability and matches depend on the device/provider; an eight-second timeout or failure retains offline suggestions/manual entry. Lookup is gated by the unlocked vault; stale responses and responses from prior locked sessions are discarded. Queries/results are not logged or saved automatically. See [Android Geocoder documentation](https://developer.android.com/reference/android/location/Geocoder).
 
+## Field corrections, record changes and cleanup
+
+Field matching reconstructs full lines inside column/label boundaries, including wrapped names and address continuations. Embedded PDF service/caption text takes precedence over OCR spelling substitutions. In review, select **Field to read again** and **Read field at higher detail** to inspect an enlarged source region with editable OCR text. Keep only the intended field value, correct its spelling against the image, and choose **Use corrected field text**. This follows the actual source page for combined assignment fields. Changes still require reviewed saving.
+
+Case history includes **Edit attempt** and **Delete attempt**. A correction resets portal reporting, reopens a finalized return when necessary, recalculates case status and marks saved service drafts outdated. Old snapshots stay viewable; generate a current draft before printing. Saved draft revisions can also be deleted.
+
+Blank affidavit data fields and labels are omitted automatically in preview/print/PDF. Signature/notary signing areas are retained when selected.
+
+Imported documents can be deleted from Document Scanner or their original-document view. Confirming deletion removes that import's original/review and its case links; case/attempt records remain. Shared originals are retained if another import still references them. Gmail/Files originals are unaffected. A failed deletion remains in the encrypted pending-deletion list with a retry action. Pause active processing before deletion.
+
 ## Detainer batch review
 
 Enter the expected count from the assignment. Each proposed detainer needs exactly one front and one back with the same reviewed case number. Page order alone never creates a pair. Missing sides, repeated scans, duplicate sides, unknown/cover pages, conflicting caption/date fields, out-of-order sides, and count differences are displayed.

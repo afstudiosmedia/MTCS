@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 
 final class OfflineOcr {
     static boolean readableUpright(String best){return best.length()>100||best.trim().length()>=25&&java.util.regex.Pattern.compile("(?i)\\b(?:case|docket)\\s*(?:number|no\\.?|#)?\\s*[:#]?\\s*[A-Z0-9./-]*\\d[A-Z0-9./-]*").matcher(best).find();}
-    private static final class PendingRecognition extends IOException {PendingRecognition(String message){super(message);}}
+    private static final class PendingRecognition extends IOException {final Bitmap bitmap;PendingRecognition(String message,Bitmap bitmap){super(message);this.bitmap=bitmap;}}
     private static Text awaitRecognition(com.google.android.gms.tasks.Task<Text> task,Bitmap bitmap,int page,java.util.function.BooleanSupplier cancelled)throws Exception {
         long until=android.os.SystemClock.elapsedRealtime()+180_000;
         while(true){
@@ -26,7 +26,7 @@ final class OfflineOcr {
                 String message=pause?"OCR paused. Resume from the last completed page.":"OCR timed out on page "+page+". Saved pages are preserved; retry this document.";
                 if(!task.isComplete()){
                     task.addOnCompleteListener(Runnable::run,ignored->bitmap.recycle());
-                    throw new PendingRecognition(message);
+                    throw new PendingRecognition(message,bitmap);
                 }
                 throw new IOException(message);
             }
@@ -109,34 +109,53 @@ final class OfflineOcr {
         return bitmap;
     }
     static JSONObject recognize(TextRecognizer recognizer,Bitmap bitmap,int number,java.util.function.BooleanSupplier cancelled)throws Exception {
-        String best="";int chosen=0;boolean uncertain=true;float confidence=-1;JSONArray bestLines=new JSONArray();
+        String best="";int chosen=0;boolean uncertain=true;float confidence=-1;double bestScore=-1;JSONArray bestLines=new JSONArray();
         for(int angle:new int[]{0,90,180,270}){
             if(cancelled.getAsBoolean())throw new IOException("OCR paused. Resume after unlocking MTCS.");
             Text text=awaitRecognition(recognizer.process(InputImage.fromBitmap(bitmap,angle)),bitmap,number,cancelled);
-            if(text.getText().length()>best.length()){
-                best=text.getText();chosen=angle;float sum=0;int count=0;
+            float sum=0;int count=0;
                 for(Text.TextBlock block:text.getTextBlocks())for(Text.Line line:block.getLines())for(Text.Element element:line.getElements()){
                     Float score=element.getConfidence();if(score!=null){sum+=score;count++;}
                 }
-                confidence=count==0?-1:sum/count;
+            float observed=count==0?-1:sum/count;double score=OcrImage.textScore(text.getText(),observed);
+            if(score>bestScore){
+                bestScore=score;best=text.getText();chosen=angle;confidence=observed;
                 bestLines=layout(text,angle%180==0?bitmap.getWidth():bitmap.getHeight(),angle%180==0?bitmap.getHeight():bitmap.getWidth());
             }
             // Upright pages dominate normal batches. Rotations are retried for sparse/failed text.
-            if(angle==0&&readableUpright(best))break;
+            if(angle==0&&readableUpright(best)&&(confidence<0||confidence>=.65f))break;
         }
         uncertain=best.trim().length()<30||confidence<0.8f;
         if(best.length()>120000)throw new IOException("Page text exceeds the review capacity. Split this document.");
         return new JSONObject().put("page",number).put("text",best).put("lines",bestLines).put("engine","ocr").put("fingerprint",fingerprint(bitmap)).put("rotation",chosen).put("confidence",confidence).put("uncertain",uncertain);
     }
+    private static JSONObject recognizeEnhanced(TextRecognizer recognizer,Bitmap image,int number,java.util.function.BooleanSupplier cancelled)throws Exception {
+        JSONObject result=recognize(recognizer,image,number,cancelled);JSONArray lines=result.getJSONArray("lines");int small=0;boolean smallCritical=false;
+        for(int i=0;i<lines.length();i++){JSONObject line=lines.getJSONObject(i);JSONArray b=line.getJSONArray("box");if((b.getInt(3)-b.getInt(1))*image.getHeight()/1000f<20)small++;
+            if(line.optString("text").matches("(?i).*\\b(county|plaintiff|defendant|respondent|recipient|notice to|address)\\b.*")){JSONArray words=line.optJSONArray("words");if(words!=null)for(int j=0;j<words.length();j++){JSONObject word=words.getJSONObject(j);JSONArray wb=word.getJSONArray("box");if(word.optString("text").length()>2&&(wb.getInt(3)-wb.getInt(1))*image.getHeight()/1000f<22)smallCritical=true;}}
+        }
+        if(smallCritical||OcrImage.retry(result.optDouble("confidence",-1),result.optString("text").length(),small,lines.length())){
+            Bitmap contrast=OcrImage.prepare(image,false);
+            try{JSONObject alternative=recognize(recognizer,contrast,number,cancelled);if(!alternative.getString("text").equals(result.getString("text")))result.put("ocrAlternatives",new JSONArray().put(compactRead(alternative,"Contrast OCR")));}
+            catch(PendingRecognition pending){if(pending.bitmap==contrast)contrast=null;throw pending;}finally{if(contrast!=null)contrast.recycle();}
+        }
+        return result;
+    }
     private static JSONObject rasterPage(PdfRenderer renderer,TextRecognizer recognizer,int number,int edge,java.util.function.BooleanSupplier cancelled)throws Exception {
         Bitmap image=render(renderer,number,edge);
-        try{return recognize(recognizer,image,number,cancelled).put("detailEdge",edge);}
-        catch(PendingRecognition deferred){image=null;throw deferred;}finally{if(image!=null)image.recycle();}
+        try{return recognizeEnhanced(recognizer,image,number,cancelled).put("detailEdge",edge);}
+        catch(PendingRecognition deferred){if(deferred.bitmap==image)image=null;throw deferred;}finally{if(image!=null)image.recycle();}
+    }
+    private static JSONObject compactRead(JSONObject result,String method)throws JSONException {
+        JSONArray lines=new JSONArray(),source=result.optJSONArray("lines");if(source!=null)for(int i=0;i<Math.min(100,source.length());i++){JSONObject line=source.getJSONObject(i);lines.put(new JSONObject().put("text",line.optString("text")).put("box",line.getJSONArray("box")).put("source","ocr"));}
+        String text=result.optString("text");if(text.length()>18000)text=text.substring(0,18000);
+        return new JSONObject().put("text",text).put("lines",lines).put("rotation",result.optInt("rotation")).put("method",method).put("confidence",result.optDouble("confidence",-1));
     }
     interface Progress {void update(JSONObject job)throws Exception;}
     static void process(SecureDocuments store,JSONObject job,java.util.function.BooleanSupplier cancelled,Progress progress)throws Exception {
         String id=job.getString("documentId");JSONArray pages=job.getJSONArray("pages");
-        job.put("recognitionVersion",3);
+        job.put("recognitionVersion",4);
+        int alternativeBytes=0;for(int i=0;i<pages.length();i++){JSONArray reads=pages.getJSONObject(i).optJSONArray("ocrAlternatives");if(reads!=null)alternativeBytes+=reads.toString().length()*3;}
         TextRecognizer recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         try {
             if(isPdf(store,id)){
@@ -152,22 +171,23 @@ final class OfflineOcr {
                         // service line has no usable geometry. Always recognize the rendered
                         // page as well; partial embedded text must not suppress local OCR.
                         {
-                            int edge=Math.max(1000,Math.min(3200,job.optInt("ocrEdge",2400)));
+                            int edge=Math.max(1000,Math.min(3200,job.optInt("ocrEdge",3200)));
                             result=rasterPage(renderer,recognizer,page,edge,cancelled);
                             double score=result.optDouble("confidence",-1);
                             if(edge<3200&&(result.optString("text").trim().length()<60||score>0&&score<0.65)){
                                 JSONObject detailed=rasterPage(renderer,recognizer,page,3200,cancelled);
-                                if(detailed.optString("text").length()>result.optString("text").length())result=detailed;
+                                JSONArray alternatives=result.optJSONArray("ocrAlternatives");if(alternatives==null)alternatives=new JSONArray();alternatives.put(compactRead(detailed,"Detailed OCR"));result.put("ocrAlternatives",alternatives);
                             }
                             if(direct!=null){result.put("embeddedText",direct.optString("text")).put("embeddedLines",direct.getJSONArray("lines")).put("formFields",direct.getJSONArray("formFields")).put("engine","ocr+pdf-text");}
                         }
+                        JSONArray reads=result.optJSONArray("ocrAlternatives");if(reads!=null){int bytes=reads.toString().length()*3;if(alternativeBytes+bytes<=1024*1024)alternativeBytes+=bytes;else{result.remove("ocrAlternatives");result.put("additionalReadsDeferred",true);}}
                         pages.put(result);
                         progress.update(job);
                     }
                 }
             }else if(pages.length()==0){
                 job.put("total",1);Bitmap image=image(store,id);
-                try{pages.put(recognize(recognizer,image,1,cancelled));}catch(PendingRecognition deferred){image=null;throw deferred;}finally{if(image!=null)image.recycle();}progress.update(job);
+                try{pages.put(recognizeEnhanced(recognizer,image,1,cancelled));}catch(PendingRecognition deferred){if(deferred.bitmap==image)image=null;throw deferred;}finally{if(image!=null)image.recycle();}progress.update(job);
             }
             job.put("state","ready");progress.update(job);
         }finally{recognizer.close();}
@@ -207,9 +227,17 @@ final class OfflineOcr {
         if(rotation!=0){Matrix matrix=new Matrix();matrix.setRotate(rotation);Bitmap rotated=Bitmap.createBitmap(image,0,0,image.getWidth(),image.getHeight(),matrix,true);if(rotated!=image)image.recycle();image=rotated;}
         TextRecognizer recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         try(ByteArrayOutputStream out=new ByteArrayOutputStream()){
-            Text result=awaitRecognition(recognizer.process(InputImage.fromBitmap(image,0)),image,number,cancelled);
+            Text result;
+            try{result=awaitRecognition(recognizer.process(InputImage.fromBitmap(image,0)),image,number,cancelled);}catch(PendingRecognition pending){image=null;throw pending;}
+            JSONArray alternatives=new JSONArray();
+            for(boolean adaptive:new boolean[]{false,true}){
+                if(cancelled.getAsBoolean())throw new IOException("Field reading was interrupted.");
+                Bitmap prepared=OcrImage.prepare(image,adaptive);
+                try{Text read=awaitRecognition(recognizer.process(InputImage.fromBitmap(prepared,0)),prepared,number,cancelled);alternatives.put(new JSONObject().put("text",read.getText()).put("method",adaptive?"Adaptive threshold":"Contrast"));}
+                catch(PendingRecognition pending){prepared=null;throw pending;}finally{if(prepared!=null)prepared.recycle();}
+            }
             image.compress(Bitmap.CompressFormat.JPEG,92,out);
-            return new JSONObject().put("text",result.getText()).put("image",Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP));
-        }catch(PendingRecognition pending){image=null;throw pending;}finally{recognizer.close();if(image!=null)image.recycle();}
+            return new JSONObject().put("text",result.getText()).put("alternatives",alternatives).put("image",Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP));
+        }finally{recognizer.close();if(image!=null)image.recycle();}
     }
 }

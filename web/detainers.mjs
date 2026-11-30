@@ -1,4 +1,5 @@
 import { extractScannedFields } from './layout-fields.mjs';
+import {fieldReadChoices,chooseAgreedRead} from './read-choices.mjs';
 const CASE_NUMBER = /\b(?:case|docket)[ \t]*(?:number|no\.?|#)?[ \t]*[:#]?[ \t]*([A-Z0-9][A-Z0-9./-]{2,79})(?![A-Z0-9./-])/gi;
 const FRONT = /\bpage\s*1\s*(?:of|\/)\s*2\b|\bdetainer (?:warrant|summons)\b/i;
 const BACK = /\bpage\s*2\s*(?:of|\/)\s*2\b|\breturn of (?:service|process)\b/i;
@@ -9,7 +10,9 @@ export function recognizePage(page) {
     .filter(number => /\d/.test(number));
   const unique = [...new Set(numbers)];
   const front = FRONT.test(page.text), back = BACK.test(page.text);
-  const {suggested,conflicts,evidence,serviceInstrument,caseReferences}=extractScannedFields(page);
+  const parsed=extractScannedFields(page),{suggested,conflicts,evidence,serviceInstrument,caseReferences}=parsed;
+  const fieldChoices=fieldReadChoices(page,parsed);
+  for(const [key,items]of Object.entries(fieldChoices)){const chosen=chooseAgreedRead(items,suggested[key]);if(chosen&&!conflicts.includes(key)){suggested[key]=chosen.value;evidence[key]=chosen.evidence;}}
   return {
     ...page,
     ...suggested,
@@ -19,6 +22,7 @@ export function recognizePage(page) {
     address: suggested.address || '',
     conflicts,
     evidence,
+    fieldChoices,
     serviceInstrument,caseReferences,
     instrumentCaseNumber:serviceInstrument?suggested.caseNumber||'':'',
     ignored: false,

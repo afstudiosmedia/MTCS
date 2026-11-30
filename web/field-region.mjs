@@ -25,10 +25,10 @@ function matchBox(line,value){
 }
 export function fieldRegion(job,row,key){
  const evidence=row.evidence?.[key],preferred=evidence?.page||row.page;
- if(validRegion(evidence?.cropBox))return {page:preferred,box:[...evidence.cropBox],method:'Selected area'};
+ if(validRegion(evidence?.cropBox))return {page:preferred,box:[...evidence.cropBox],rotation:evidence.rotation??job.pages.find(page=>page.page===preferred)?.rotation??0,method:'Selected area'};
  const value=row[key],found=[];
  for(const page of job.pages){
-  const lines=[...(page.embeddedLines||[]),...(page.lines||[]),...(page.formFields||[]).map(field=>({...field,text:field.value,source:'pdf-form'}))].filter(line=>validRegion(line.box));
+  const lines=[...(page.embeddedLines||[]),...(page.lines||[]).map(line=>({...line,rotation:page.rotation||0})),...(page.ocrAlternatives||[]).flatMap(read=>(read.lines||[]).map(line=>({...line,rotation:read.rotation||0}))),...(page.formFields||[]).map(field=>({...field,text:field.value,source:'pdf-form'}))].filter(line=>validRegion(line.box));
   for(const line of lines){
    const match=matchBox(line,value);if(!match)continue;const {box,precise}=match;
    let score=page.page===preferred?100:0;
@@ -40,14 +40,14 @@ export function fieldRegion(job,row,key){
    if(['plaintiff','captionPlaintiff','captionDefendant'].includes(key)&&caption)score+=30;
    if(['party','servedUpon'].includes(key)){if(caption)score-=30;if(/NOTICE TO|RESPONDENT|DEFENDANT/i.test(line.text)||lines.some(other=>/NOTICE TO/i.test(other.text)&&Math.abs(other.box[1]-line.box[1])<25))score+=30;}
    if(validRegion(evidence?.box)&&page.page===preferred){const b=evidence.box;if(box[0]<b[2]&&box[2]>b[0]&&box[1]<b[3]&&box[3]>b[1])score+=50;}
-   found.push({page:page.page,box:originalBox(padded(box,precise),line.source==='ocr'?page.rotation||0:0),score});
+   found.push({page:page.page,box:originalBox(padded(box,precise),line.source==='ocr'?line.rotation||0:0),rotation:line.source==='ocr'?line.rotation||0:page.rotation||0,score});
   }
  }
  found.sort((a,b)=>b.score-a.score);
- if(found.length){const best=found[0],ties=found.filter(item=>item.score===best.score);if(ties.every(item=>item.page===best.page&&item.box.every((n,i)=>Math.abs(n-best.box[i])<12)))return {page:best.page,box:best.box,method:'Matched field text'};}
+ if(found.length){const best=found[0],ties=found.filter(item=>item.score===best.score);if(ties.every(item=>item.page===best.page&&item.box.every((n,i)=>Math.abs(n-best.box[i])<12)))return {page:best.page,box:best.box,rotation:best.rotation,method:'Matched field text'};}
  if(validRegion(evidence?.box)){
   const shared=Object.entries(row.evidence||{}).some(([other,item])=>other!==key&&item.box&&String(item.box)===String(evidence.box)&&norm(row[other])!==norm(value));
-  if(!shared)return {page:preferred,box:padded(originalBox(evidence.box,evidence.source==='ocr'?job.pages.find(page=>page.page===preferred)?.rotation||0:0)),method:'Field position'};
+  if(!shared)return {page:preferred,box:padded(originalBox(evidence.box,evidence.source==='ocr'?evidence.rotation??job.pages.find(page=>page.page===preferred)?.rotation??0:0)),method:'Field position'};
  }
  // Unknown/ambiguous positions never fall back to a common page rectangle.
  return {page:preferred,box:null,method:'Select the field area'};

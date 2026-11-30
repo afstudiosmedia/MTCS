@@ -8,7 +8,7 @@ const normalized=value=>compact(value).toLowerCase().replace(/[.,]/g,'');
 const street=/^(?:\d+[A-Z]?(?:[-/]\d+)?\s+\S|P\.?\s*O\.?\s+Box\b|Post Office Box\b|(?:RR|HC|Rural Route)\s+\w)/i;
 
 function label(raw){
-  const text=compact(raw).replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase().replace(/['’]s\b/g,'').replace(/\(s\)/g,'s').replace(/[_/()[\]:：#.,&-]+/g,' ').replace(/\s+/g,' ').trim().replace(/\bresp0ndent\b/g,'respondent').replace(/\bdefen dant\b/g,'defendant');
+  const text=compact(raw).replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase().replace(/['’]s\b/g,'').replace(/\(s\)/g,'s').replace(/[_/()[\]:：#.,&-]+/g,' ').replace(/\s+/g,' ').trim().replace(/\bresp0ndent\b/g,'respondent').replace(/\bdefen dant\b/g,'defendant').replace(/\bc0unty\b/g,'county').replace(/\bc0urt\b/g,'court').replace(/\bpla[1i]nt[1i]ff\b/g,'plaintiff').replace(/\brec[1i]p[1i]ent\b/g,'recipient').replace(/\bpetiti0ner\b/g,'petitioner').replace(/\baddre[5s][5s]\b/g,'address').replace(/\bserv[1i]ce\b/g,'service');
   const role=/\b(?:defendants?|respondents?|recipients?)\b/.test(text);
   if(role){
     const rest=text.replace(/\b(?:defendants?|respondents?|recipients?|name|full|and|address|of|the|information|details|service|mailing|residential|physical)\b/g,'').trim();
@@ -81,7 +81,7 @@ function nodesFor(page){
 
 export function extractScannedFields(page){
   const text=[page.embeddedText||'',page.text||''].filter(Boolean).join('\n');
-  const baseline=extractCaseFields(text),nodes=nodesFor(page),entries=nodes.map(node=>({node,field:classified(node)})),roles=entries.filter(entry=>entry.field?.role);
+  const baseline=extractCaseFields(text,true),nodes=nodesFor(page),entries=nodes.map(node=>({node,field:classified(node)})),roles=entries.filter(entry=>entry.field?.role);
   // OCR can put the title and neighboring header cells in one text line.
   const context=pageContext([text,...nodes.map(node=>node.text)].join('\n'));
   const candidates=new Map();
@@ -143,7 +143,7 @@ export function extractScannedFields(page){
     for(const original of local.filter(node=>node.source===start.source&&node.box[1]>=start.box[3]-3).sort((a,b)=>a.box[1]-b.box[1])){
       const node=completeLine(original,right);if(seen.has(normalized(node.text)))continue;
       const h=Math.max(8,node.box[3]-node.box[1]);if(node.box[1]-bottom>h*2.5)break;
-      if(Math.abs(node.box[0]-start.box[0])>55)continue;
+      if(Math.abs(node.box[0]-start.box[0])>55&&!(start.inlineValue&&node.box[0]>=start.box[0]-25&&node.box[0]<=start.box[2]+20))continue;
       if(isAddressContinuation(node.text)){parts.push(node.text);bottom=node.box[3];seen.add(normalized(node.text));}
       else if(node.box[1]>bottom+3)break;
       if(parts.length>=7)break;
@@ -164,8 +164,8 @@ export function extractScannedFields(page){
     if(key==='state'&&!field.jurisdiction&&parent?.field.role)continue; // A party's address state is not court jurisdiction.
     if(key==='address'&&parent?.field.role==='other')continue;
     if(!canonical[key])continue;
-    const fullInline=classified(completeLine(node,column(node).right))?.inline||field.inline;
-    if(fullInline)add(key,key==='address'?addressAt({...node,text:fullInline},nodes,column(node).right):fullInline,node,'Complete labeled line',priority(node));
+    const inlineNode=completeLine(node,column(node).right),fullInline=field.inline?(classified(inlineNode)?.inline||field.inline):'';
+    if(fullInline)add(key,key==='address'?addressAt({...inlineNode,text:fullInline,inlineValue:true},nodes,column(node).right):fullInline,inlineNode,'Complete labeled line',priority(node));
     const value=field.inline&&valid(key,field.inline)?null:nearby(node,key);
     if(value)add(key,key==='address'?addressAt(value,nodes,column(node).right):value.text,value,'Complete field position',priority(value));
     if(field.role==='party'&&field.key==='party'){
@@ -196,6 +196,7 @@ export function extractScannedFields(page){
           if(first)fields=pair(node.text+'\n'+addressAt(first,below));
         }
         if(!fields)continue;
+        fields.address=addressAt({...node,text:fields.address,inlineValue:true},nodes,column(anchor).right)||fields.address;
         const rank=node.source==='pdf-text'?8:node.source==='pdf-form'?9:6;
         for(const key of ['party','address'])add(key,fields[key],node,'Service recipient block',rank);
         add('servedUpon',fields.party,node,'Service recipient block',rank);
@@ -228,7 +229,7 @@ export function extractScannedFields(page){
       // Caption fields are separate from the person to serve throughout review/save.
       for(const [key,value]of [['captionPlaintiff',caption[1]],['captionDefendant',caption[2]]]){
         if(!candidates.has(key))candidates.set(key,[]);
-        candidates.get(key).push({value,priority:rank,evidence:{page:page.page,method:'Case caption',text:value}});
+        candidates.get(key).push({value,priority:rank,evidence:{page:page.page,method:'Case caption',text:value,...(node.box?{box:node.box}:{}),...(node.source?{source:node.source}:{})}});
       }
     }
   }
@@ -249,5 +250,9 @@ export function extractScannedFields(page){
     const item=values.values().next().value;suggested[key]=item.value;evidence[key]=item.evidence;
   }
   if(baseline.suggested.type)suggested.type=baseline.suggested.type;
-  return {suggested,conflicts,evidence,...context};
+  const alternatives={};
+  for(const [key,items]of candidates)alternatives[key]=items.map(item=>({...item,source:page.engine||item.evidence.source||'ocr'}));
+  for(const [key,value]of Object.entries(baseline.suggested))if(value&&(!canonical[key]||valid(key,value))){(alternatives[key]??=[]).push({value,priority:1,evidence:{page:page.page,method:'Labeled text',text:value},source:page.engine||'ocr'});}
+  for(const [key,values]of Object.entries(baseline.alternatives||{}))for(const value of values)if(value&&(!canonical[key]||valid(key,value)))(alternatives[key]??=[]).push({value,priority:1,evidence:{page:page.page,method:'Labeled text alternative',text:value},source:page.engine||'ocr'});
+  return {suggested,conflicts,evidence,alternatives,...context};
 }

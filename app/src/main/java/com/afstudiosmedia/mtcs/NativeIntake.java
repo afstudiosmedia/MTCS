@@ -214,7 +214,7 @@ final class NativeIntake implements AutoCloseable {
             if(cancelled||epoch!=generation)throw new IOException("Import paused because the vault was locked. Unlock MTCS and retry the shared document.");
             if(filename==null||filename.trim().isEmpty())filename="Shared document."+format;
             filename=filename.replaceAll("[\\r\\n\\x00]"," ").trim();if(filename.length()>200)filename=filename.substring(0,200);
-            JSONObject source=new JSONObject().put("reuseExisting",true).put("ocrEdge",request.optInt("ocrEdge",2400)).put("importSource","android-open-or-share");
+            JSONObject source=new JSONObject().put("reuseExisting",true).put("ocrEdge",request.optInt("ocrEdge",3200)).put("importSource","android-open-or-share");
             return createJob(store,id,filename,sha,source);
         }catch(Exception failure){
             try{store.delete(id);}catch(IOException ignored){}

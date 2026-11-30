@@ -1,4 +1,4 @@
-import { extractCaseFields } from './intake.mjs';
+import { extractScannedFields } from './layout-fields.mjs';
 const CASE_NUMBER = /\b(?:case|docket)[ \t]*(?:number|no\.?|#)?[ \t]*[:#]?[ \t]*([A-Z0-9][A-Z0-9./-]{2,79})(?![A-Z0-9./-])/gi;
 const FRONT = /\bpage\s*1\s*(?:of|\/)\s*2\b|\bdetainer (?:warrant|summons)\b/i;
 const BACK = /\bpage\s*2\s*(?:of|\/)\s*2\b|\breturn of (?:service|process)\b/i;
@@ -9,15 +9,16 @@ export function recognizePage(page) {
     .filter(number => /\d/.test(number));
   const unique = [...new Set(numbers)];
   const front = FRONT.test(page.text), back = BACK.test(page.text);
-  const {suggested,conflicts}=extractCaseFields(page.text);
+  const {suggested,conflicts,evidence}=extractScannedFields(page);
   return {
     ...page,
     ...suggested,
-    caseNumber: unique.length === 1 ? unique[0] : '',
+    caseNumber: conflicts.includes('caseNumber')?'':suggested.caseNumber||(unique.length === 1 ? unique[0] : ''),
     side: front === back ? '' : front ? 'front' : 'back',
     party: suggested.party || '',
     address: suggested.address || '',
     conflicts,
+    evidence,
     ignored: false,
   };
 }

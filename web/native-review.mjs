@@ -1,18 +1,42 @@
-import { extractCaseFields } from './intake.mjs';
 import { recognizePage, reconcilePages } from './detainers.mjs';
 import { duplicateCase, daysUntil } from './model.mjs';
 import { uuid } from './vault.mjs';
+export const REVIEW_FIELDS=['caseNumber','party','address','court','county','state','plaintiff','servedUpon','deadline','courtDate','assignedOn','documentType'];
 
-export function recognizedRows(job) {
-  return job.pages.map(page=>{
-    const recognized=recognizePage(page),{suggested,conflicts}=extractCaseFields(page.text);
-    const result={...recognized,...suggested,caseNumber:conflicts.includes('caseNumber')?'':suggested.caseNumber||recognized.caseNumber,conflicts};
-    for(const key of conflicts)result[key]='';
+export function inferredReviewMode(rows){
+  return new Set(rows.filter(row=>!row.ignored&&row.caseNumber).map(row=>row.caseNumber.trim().toUpperCase())).size>1?'batch':'single';
+}
+export function restoreReviewedRows(rows,saved=[]){
+  const previous=new Map(saved.map(row=>[row.page,row]));
+  return rows.map(row=>{
+    const old=previous.get(row.page);if(!old)return row;
+    const result={...row,ignored:!!old.ignored,side:old.side||row.side,editedFields:old.editedFields||[],evidence:{...row.evidence}};
+    for(const key of REVIEW_FIELDS)if(old.editedFields?.includes(key)||String(old[key]||'').trim()){
+      result[key]=old[key]||'';result.conflicts=result.conflicts.filter(field=>field!==key);
+      result.evidence[key]=old.evidence?.[key]&&!old.editedFields?.includes(key)?old.evidence[key]:{page:row.page,method:'Saved review value',text:result[key]};
+    }
     return result;
   });
 }
-export function fillMissingRecognizedFields(rows, job, fields) {
-  const recognized=new Map(recognizedRows(job).map(row=>[row.page,row]));
+export function combineSingleRows(rows,keepFirst=false){
+  const result=rows.map(row=>({...row,evidence:{...row.evidence},conflicts:[...(row.conflicts||[])]})),active=result.filter(row=>!row.ignored),first=active[0];
+  if(!first)return result;
+  for(const key of REVIEW_FIELDS){
+    if(first.editedFields?.includes(key)||keepFirst&&String(first[key]||'').trim())continue;
+    if(active.some(row=>row.conflicts.includes(key))){first[key]='';if(!first.conflicts.includes(key))first.conflicts.push(key);continue;}
+    const values=new Map();
+    for(const row of active){const value=String(row[key]||'').trim();if(value&&!row.conflicts.includes(key))values.set(value.replace(/\s+/g,' ').toLowerCase(),{row,value});}
+    if(values.size===1){const {row,value}=values.values().next().value;first[key]=value;first.evidence[key]=row.evidence?.[key]||{page:row.page,method:'Other page in this assignment',text:value};first.conflicts=first.conflicts.filter(field=>field!==key);}
+    else if(values.size>1){first[key]='';if(!first.conflicts.includes(key))first.conflicts.push(key);}
+  }
+  return result;
+}
+
+export function recognizedRows(job) {
+  return job.pages.map(recognizePage);
+}
+export function fillMissingRecognizedFields(rows, job, fields,mode='batch') {
+  const parsed=recognizedRows(job),recognized=new Map((mode==='single'?combineSingleRows(parsed):parsed).map(row=>[row.page,row]));
   return rows.map(row=>{
     const found=recognized.get(row.page),updated={...row};
     for(const field of fields)if(!String(row[field]||'').trim() && found?.[field] && !found.conflicts.includes(field))updated[field]=found[field];
@@ -32,8 +56,10 @@ export function importReviewedJob(data,job,options,now) {
   let packets,issues=[];
   if(updateId&&mode!=='single')throw new Error('Existing-case updates require single-assignment mode.');
   if(mode==='single') {
-    if(!rows[0]?.caseNumber?.trim()) throw new Error('Enter a case number.');
-    packets=[{caseNumber:rows[0].caseNumber.trim().toUpperCase(),pages:job.pages.map(page=>page.page)}];
+    const active=rows.filter(row=>!row.ignored),first=active[0];
+    if(!first?.caseNumber?.trim()) throw new Error('Enter a case number.');
+    if(new Set(active.filter(row=>row.caseNumber).map(row=>row.caseNumber.trim().toUpperCase())).size>1)throw new Error('This document contains different case numbers. Use batch review or exclude unrelated pages.');
+    packets=[{caseNumber:first.caseNumber.trim().toUpperCase(),pages:active.map(row=>row.page)}];
   } else {
     const review=reconcilePages(rows,expected);issues=review.issues;
     packets=review.packets.filter(packet=>selected.includes(packet.caseNumber));
@@ -45,8 +71,13 @@ export function importReviewedJob(data,job,options,now) {
     if(options.approveAll&&packets.length!==review.packets.filter(packet=>!existingNumbers.has(packet.caseNumber)).length)throw new Error('Select every remaining validated case, or use individual approval.');
   }
   const prepared=packets.map(packet=>{
-    if(existingNumbers.has(packet.caseNumber))throw new Error('This case has already been imported from this document.');
-    const source=rows.find(row=>row.page===packet.pages[0])||rows[0];
+    if(existingNumbers.has(packet.caseNumber)&&!updateId)throw new Error('This case has already been imported from this document. Choose its explicit update action.');
+    const source={...(rows.find(row=>row.page===packet.pages[0])||rows[0])};
+    // Reviewed fields on the return/back page must not disappear at save time.
+    if(mode==='batch')for(const key of REVIEW_FIELDS)if(!source[key]){
+      const values=[...new Set(rows.filter(row=>packet.pages.includes(row.page)).map(row=>String(row[key]||'').trim()).filter(Boolean))];
+      if(values.length===1)source[key]=values[0];
+    }
     for(const key of ['deadline','courtDate','assignedOn'])if(source[key]&&daysUntil(source[key])===null)throw new Error('Correct the '+key+' date.');
     const existing=updateId?data.cases.find(item=>item.id===updateId):null;
     if(updateId&&(!existing||existing.clientId!==clientId||existing.caseNumber.trim().toUpperCase()!==packet.caseNumber))throw new Error('Choose an existing case with the same client and case number.');
@@ -65,7 +96,7 @@ export function importReviewedJob(data,job,options,now) {
     const fields=Object.fromEntries(['party','address','court','county','state','plaintiff','servedUpon','deadline','courtDate','assignedOn','documentType'].map(key=>[key,String(source[key]||'').trim()]));
     const document={jobId:job.id,documentId:job.documentId,sha256:job.sha256,filename:job.filename,pages:packet.pages,email:job.email,messageId:job.messageId,attachmentId:job.attachmentId};
     if(existing) {
-      (existing.documents??=[]).push(document);
+      if(!(existing.documents??=[]).some(item=>item.jobId===document.jobId&&item.documentId===document.documentId))existing.documents.push(document);
       for(const [key,value] of Object.entries(fields))if(value)existing[key]=value;
     } else data.cases.push({id:uuid(),clientId,batchId:batch?.id||'',type:mode==='batch'?'Detainer':/detainer/i.test(fields.documentType)?'Detainer':/\bDCS\b/i.test(fields.documentType)?'DCS':/summons|subpoena|complaint/i.test(fields.documentType)?'Civil':fields.documentType?'Other':source.type||'Other',...fields,
       caseNumber:packet.caseNumber,status:'Pending',attempts:[],returnSubmitted:false,closedAt:null,createdAt:now,

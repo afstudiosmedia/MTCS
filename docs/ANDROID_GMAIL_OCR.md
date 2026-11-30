@@ -44,13 +44,19 @@ A 401 clears the cached token; the next operation requests authorization again. 
 
 ## Offline Document Scanner
 
-Open **Document Scanner**, select a PDF/image, or capture a camera document. Choose Fast for clear large-print scans, Standard for ordinary documents, or Detailed for small print. Fast, Standard, and Detailed render PDF pages with a longest edge of 1,000, 1,600, and 2,200 pixels respectively; lower detail can miss small characters and always requires review. Full-resolution Camera2 JPEG capture stays in memory until encryption; the app does not create an unencrypted camera output file. Camera hardware behavior still requires phone verification.
+Open **Document Scanner**, select a PDF/image, or capture a camera document. Initial PDF render profiles are Fast (1,600-pixel longest edge), Standard (2,400), and Detailed (3,200). Sparse/low-confidence pages can retry at 3,200. Full-resolution Camera2 JPEG capture stays in memory until encryption; the app does not create an unencrypted camera output file. Camera hardware behavior still requires phone verification.
 
-The Latin text model is bundled in the APK. PDFs are rendered one page at a time with Android PdfRenderer; scanned pages and images use ML Kit's local recognizer. EXIF image orientation is applied. Sparse/failed page recognition tries 90°, 180°, and 270° rotations. This is not general deskew or guaranteed handwriting recognition.
+The Latin text model is bundled in the APK. On Android API 35+, PdfRenderer reads embedded text, per-line bounds, and filled PDF form labels/values when available. Text-only documents with usable positions or forms can bypass raster OCR; image-bearing, sparse, or unsupported documents fall back to bundled ML Kit. Mixed PDFs retain embedded text alongside OCR. Scanned pages/images retain line and word bounds for column-aware label/value matching. EXIF image orientation is applied. Sparse/failed page recognition tries 90°, 180°, and 270° rotations. This is not general deskew or guaranteed handwriting recognition. The new Android engine path compiled, but its runtime was not verified in this environment.
 
 Page progress is saved after every completed page. Recognition checks cancellation every second and reports a page-specific timeout after three minutes without a completed result. **Pause processing**, a vault lock, or interruption preserves completed pages. Reopen Document Scanner and choose **Resume / retry OCR**. A process killed during initial source download requires selecting/downloading that source again; completed encrypted imports and page checkpoints remain recoverable.
 
-The review shows recognized text, original-page previews, confidence when supplied by the engine, uncertain pages, and editable case fields. Confidence is an OCR engine score, not a probability that a legal field is correct. Missing information stays blank. The parser recognizes explicit labels and common court captions; unusual layouts need manual correction.
+The review shows recognized text, original-page previews, confidence when supplied by the engine, uncertain pages, and editable case fields. Confidence is an OCR engine score, not a probability that a legal field is correct. Missing information stays blank. Layout matching separates party columns, associates nearby labels/values, reads filled form labels, and keeps source-page hints. Conflicting values require review. An address-state cell is not used as court jurisdiction.
+
+**Single assignment / update** is the default when there is at most one recognized case number. Unambiguous values from included pages are combined into the first included page’s fields. Different party values remain unresolved rather than being guessed. Excluded pages are not linked to a single case. In batch mode, agreed fields on a back page are carried into the case instead of being dropped.
+
+For an existing failing scan, use **Re-scan original at higher detail**. This reruns recognition from the encrypted original at 3,200-pixel PDF detail, keeps saved nonempty review values and tracked manual corrections, and refreshes missing suggestions. Deliberately cleared fields are preserved on reopening/re-scanning; explicitly choosing **Fill missing fields from OCR** can refill empty fields. Re-scanning does not automatically overwrite an existing case. Choose its **Update existing case** action and save the reviewed assignment to apply new nonempty fields while preserving attempts and avoiding duplicate source-document links.
+
+To assign a readable value manually without retyping it, choose a target in **Use highlighted text in**, highlight the value in that page’s recognized text, then choose **Use highlighted text**. In single-assignment mode it fills the combined assignment fields on the first included page. It never creates or saves a case by itself.
 
 ## Detainer batch review
 
@@ -98,7 +104,10 @@ node tests/browser-check.mjs
 node tests/native-browser-check.mjs
 ./gradlew :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
 python3 tools/generate-test-scan.py
+python3 tools/generate-layout-fixtures.py
 ./gradlew :app:connectedDebugAndroidTest
 ```
+
+The layout fixtures are fictional and generated locally. `tools/read-layout-fixtures.py --output-dir <scratch-directory>` plus `node tests/check-layout-fixture-results.mjs <scratch-directory>` exercise the layout parser with actual fixture PDFs and host Tesseract/PyMuPDF output. Those host tests do not validate Android ML Kit or PdfRenderer. Android `LayoutOcrTest` tests require a disposable API 35+ emulator with networking disabled; do not replace an owner installation with a debug test APK. The legacy 100-page workflow is separate from these targeted layout checks.
 
 The optional browser checks use Playwright and Chromium. Set `MTCS_CHROME` to the executable when needed. The native bridge browser test explicitly simulates Gmail and OCR responses. The Android instrumentation test uses bundled ML Kit and a raster-only fictional 100-page fixture, pauses after two pages, reopens encrypted state, and resumes. It needs a working Android emulator or test device; preparing or compiling it does not mean it passed. Real Gmail consent, the business mailbox, camera, physical-device biometrics, and update-in-place data preservation require device checks and are reported separately.

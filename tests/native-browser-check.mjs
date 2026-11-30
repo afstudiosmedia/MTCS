@@ -51,7 +51,7 @@ try{
  await page.getByRole('button',{name:'Check assignments now'}).click();await page.getByText('Fictional assignments',{exact:true}).waitFor();
  await page.locator('#native-label').selectOption('INBOX');assert.equal(await page.getByRole('button',{name:'Import fictional-50.pdf'}).count(),0);
  await page.locator('#native-label').selectOption('Assignments');await page.getByRole('button',{name:'Check assignments now'}).click();await page.getByText('Fictional assignments',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Import fictional-50.pdf'}).click();await page.getByRole('heading',{name:'Detainer Batch Review'}).waitFor();
+ await page.getByRole('button',{name:'Import fictional-50.pdf'}).click();await page.getByRole('heading',{name:'Review scanned document'}).waitFor();
  assert.equal(await page.locator('#native-client').inputValue(),client);assert.equal(await page.locator('[name="1-caseNumber"]').inputValue(),'26-FAKE-001');
  assert.equal(await page.locator('[name="1-party"]').inputValue(),'Fictional Person 1');
  assert.equal(await page.locator('[name="1-address"]').inputValue(),'1 Fictional Lane, Demo Town, TN 11111');

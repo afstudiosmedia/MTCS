@@ -11,9 +11,34 @@ from contextlib import closing
 
 import pypdfium2 as pdfium
 from pypdf import PdfReader, PdfWriter
+from PIL import Image
+from email import policy
+from email.parser import BytesParser
 
 MAX_BYTES = 15 * 1024 * 1024
 MAX_PAGES = 200
+
+
+def read_image(source):
+    tesseract = os.environ.get("MTCS_TESSERACT")
+    if not tesseract:
+        raise ValueError("Local OCR is not configured.")
+    with Image.open(io.BytesIO(source)) as image:
+        if image.format not in ("JPEG", "PNG") or image.width * image.height > 20_000_000:
+            raise ValueError("Invalid or oversized image.")
+        image.thumbnail((2400, 2400))
+        data = io.BytesIO()
+        image.convert("RGB").save(data, format="PNG")
+        result = subprocess.run([tesseract, "stdin", "stdout", "--psm", "3"],
+                                input=data.getvalue(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=20, check=True)
+        return result.stdout.decode("utf-8", "replace")[:120000]
+
+
+def read_email(source):
+    message = BytesParser(policy=policy.default).parsebytes(source)
+    body = message.get_body(preferencelist=("plain",))
+    return str(body.get_content())[:120000] if body else ""
 
 
 def extract(document):
@@ -70,6 +95,13 @@ def packet(original, pages):
 
 def main():
     original = sys.stdin.buffer.read(MAX_BYTES + 1)
+    operation = sys.argv[1]
+    if operation == "email" and len(original) <= 2 * 1024 * 1024:
+        print(json.dumps({"text": read_email(original)}))
+        return
+    if operation == "image" and len(original) <= MAX_BYTES:
+        print(json.dumps({"text": read_image(original)}))
+        return
     if len(original) > MAX_BYTES or not original.startswith(b"%PDF-"):
         raise ValueError("Choose a PDF no larger than 15 MiB.")
     if sys.argv[1] == "packet":

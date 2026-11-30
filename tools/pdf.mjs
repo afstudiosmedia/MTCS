@@ -4,9 +4,9 @@ import { join } from 'node:path';
 export const MAX_PDF_BYTES = 15 * 1024 * 1024;
 const MAX_RESULT = 24 * 1024 * 1024;
 
-export function processPdf(original, pages = null) {
+export function processPdf(original, pages = null, documentType = '') {
   const worker = join(import.meta.dirname, 'pdf_worker.py');
-  const args = pages ? [worker, 'packet', pages.join(',')] : [worker, 'inspect'];
+  const args = pages ? [worker, 'packet', pages.join(',')] : [worker, documentType || 'inspect'];
   return new Promise((resolve, reject) => {
     const child = spawn(process.env.MTCS_PYTHON || 'python', args, {
       stdio: ['pipe','pipe','ignore'], windowsHide: true, timeout: 240_000,

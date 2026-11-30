@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.pdf.PdfRenderer;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.ProxyFileDescriptorCallback;
 import android.os.storage.StorageManager;
@@ -35,26 +36,7 @@ final class PdfPreview implements AutoCloseable {
             source = sourceId;
         }
         if (original == null || !sourceId.equals(source) || pageNumber < 1 || storage == null) throw new IOException();
-        byte[] bytes = original;
-        ParcelFileDescriptor descriptor = storage.openProxyFileDescriptor(
-                ParcelFileDescriptor.MODE_READ_ONLY, new ProxyFileDescriptorCallback() {
-                    @Override public long onGetSize() { return bytes.length; }
-                    @Override public int onRead(long offset, int size, byte[] destination) {
-                        if (offset >= bytes.length) return 0;
-                        int length = (int) Math.min(size, bytes.length - offset);
-                        System.arraycopy(bytes, (int) offset, destination, 0, length);
-                        return length;
-                    }
-                    @Override public void onRelease() { }
-                }, handler);
-        PdfRenderer renderer;
-        try {
-            renderer = new PdfRenderer(descriptor);
-        } catch (IOException | RuntimeException error) {
-            descriptor.close();
-            throw error;
-        }
-        try (renderer) {
+        try (PdfRenderer renderer = open(original)) {
             if (pageNumber > renderer.getPageCount()) throw new IOException();
             try (PdfRenderer.Page page = renderer.openPage(pageNumber - 1)) {
                 double scale = Math.min(2.0, 1800.0 / Math.max(page.getWidth(), page.getHeight()));
@@ -70,6 +52,43 @@ final class PdfPreview implements AutoCloseable {
                     bitmap.recycle();
                 }
             }
+        }
+    }
+
+    String extractText(byte[] document) throws IOException {
+        if (Build.VERSION.SDK_INT < 35 || storage == null) return "";
+        StringBuilder text = new StringBuilder();
+        try (PdfRenderer renderer = open(document)) {
+            for (int index = 0; index < Math.min(renderer.getPageCount(), 12) && text.length() < 120000; index++) {
+                try (PdfRenderer.Page page = renderer.openPage(index)) {
+                    for (android.graphics.pdf.content.PdfPageTextContent block : page.getTextContents()) {
+                        String value = block.getText();
+                        if (value != null) text.append(value, 0, Math.min(value.length(), 120000 - text.length())).append('\n');
+                        if (text.length() >= 120000) break;
+                    }
+                }
+            }
+        }
+        return text.toString();
+    }
+
+    private PdfRenderer open(byte[] bytes) throws IOException {
+        ParcelFileDescriptor descriptor = storage.openProxyFileDescriptor(
+                ParcelFileDescriptor.MODE_READ_ONLY, new ProxyFileDescriptorCallback() {
+                    @Override public long onGetSize() { return bytes.length; }
+                    @Override public int onRead(long offset, int size, byte[] destination) {
+                        if (offset >= bytes.length) return 0;
+                        int length = (int) Math.min(size, bytes.length - offset);
+                        System.arraycopy(bytes, (int) offset, destination, 0, length);
+                        return length;
+                    }
+                    @Override public void onRelease() { }
+                }, handler);
+        try {
+            return new PdfRenderer(descriptor);
+        } catch (IOException | RuntimeException error) {
+            descriptor.close();
+            throw error;
         }
     }
 

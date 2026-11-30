@@ -1,0 +1,20 @@
+.universal-affidavit { font: 11pt/1.35 Georgia, serif; }
+.universal-affidavit h1 { text-align: center; text-transform: uppercase; font-size: 17pt; margin: 0 0 .9em; }
+.affidavit-draft { text-align: center; font: 9pt/1.3 sans-serif; letter-spacing: .05em; }
+.affidavit-caption { border: 1px solid currentColor; }
+.affidavit-row { display: flex; }
+.affidavit-row + .affidavit-row { border-top: 1px solid currentColor; }
+.affidavit-row > div { flex: 1; min-width: 0; padding: .45em; overflow-wrap: anywhere; }
+.affidavit-row > div + div { border-left: 1px solid currentColor; }
+.affidavit-row span { display: block; }
+.affidavit-facts > div { margin-block: .35em; overflow-wrap: anywhere; }
+.affidavit-signatures { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.7em; margin-top: 1.2em; }
+.affidavit-signline { border-top: 1px solid currentColor; padding-top: .25em; margin-top: 1.5em; }
+.affidavit-signline span { float: right; }
+.affidavit-history { margin-top: 1.25em; }
+.affidavit-history h2 { font-size: 13pt; }
+@media screen and (max-width: 480px) {
+  .affidavit-row { flex-wrap: wrap; }
+  .affidavit-row > div { flex-basis: 47%; }
+  .affidavit-signatures { grid-template-columns: 1fr; }
+}

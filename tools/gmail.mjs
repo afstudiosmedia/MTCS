@@ -102,15 +102,35 @@ export function createGmailIntake({origin, config=process.env, fetcher=fetch, cl
     return session;
   }
 
-  async function scan(current) {
-    const query={labelIds:label,q:'has:attachment filename:pdf newer_than:30d',maxResults:'25'};
+  async function scan(current,caseMode=false) {
+    const query={labelIds:label,q:caseMode?'newer_than:30d':'has:attachment filename:pdf newer_than:30d',maxResults:'25'};
     const listing=await gmail(current.token,'/messages',query);
     const candidates=new Map();
     for (const {id} of listing.messages || []) {
       const item=await gmail(current.token,'/messages/'+encodeURIComponent(id),{
         format:'full',fields:'id,internalDate,payload',
       });
+      if(caseMode && candidates.size<50) {
+        const stack=item.payload?[item.payload]:[];
+        while(stack.length){
+          const part=stack.shift();
+          if(part.mimeType?.toLowerCase()==='text/plain' && !part.filename
+              && part.body?.size<=120000 && (part.body?.data || part.body?.attachmentId)) {
+            const candidateId=secret();
+            candidates.set(candidateId,{
+              candidateId,messageId:id,attachmentId:'body',kind:'text',
+              remoteId:part.body.attachmentId,inline:part.body.data,
+              filename:item.payload.headers?.find(header=>header.name.toLowerCase()==='subject')?.value?.slice(0,240)||'Email text',
+              sender:item.payload.headers?.find(header=>header.name.toLowerCase()==='from')?.value?.slice(0,240)||'',
+              date:Number(item.internalDate)||0,
+            });
+            break;
+          }
+          stack.push(...(part.parts||[]));
+        }
+      }
       for (const part of pdfParts(item.payload)) {
+        if(candidates.size>=50) break;
         const candidateId=secret();
         candidates.set(candidateId,{
           candidateId, messageId:id, attachmentId:part.body.attachmentId || part.partId || 'root',
@@ -138,10 +158,15 @@ export function createGmailIntake({origin, config=process.env, fetcher=fetch, cl
     const attachment=item.remoteId ? await gmail(current.token,
       '/messages/'+encodeURIComponent(item.messageId)+'/attachments/'+encodeURIComponent(item.remoteId),null,22*1024*1024)
       : { data:item.inline };
-    if(typeof attachment.data!=='string' || attachment.data.length>20*1024*1024+4) throw new Error('PDF attachment is too large or unreadable.');
+    if(typeof attachment.data!=='string' || attachment.data.length>20*1024*1024+4) throw new Error('Email item is too large or unreadable.');
     const bytes=Buffer.from(attachment.data,'base64url');
+    const intake={mailbox,messageId:item.messageId,attachmentId:item.attachmentId};
+    if(item.kind==='text') {
+      if(bytes.length>120000) throw new Error('Email text is too large.');
+      return {filename:item.filename,bytes,intake,mime:'text/plain; charset=utf-8'};
+    }
     if(bytes.length>MAX_PDF_BYTES || bytes.subarray(0,5).toString()!=='%PDF-') throw new Error('Attachment is not a supported PDF.');
-    return {filename:item.filename, bytes, intake:{mailbox,messageId:item.messageId,attachmentId:item.attachmentId}};
+    return {filename:item.filename,bytes,intake,mime:'application/pdf'};
   }
 
   async function act(action,capability,id) {
@@ -151,6 +176,7 @@ export function createGmailIntake({origin, config=process.env, fetcher=fetch, cl
     if(action==='status') return {connected:!!current.token,mailbox,error:current.failure||''};
     if(!current.token) throw new Error('Finish read-only Gmail authorization first.');
     if(action==='scan') return scan(current);
+    if(action==='scan-cases') return scan(current,true);
     if(action==='attachment') return download(current,id);
     throw new Error('Unknown Gmail operation.');
   }

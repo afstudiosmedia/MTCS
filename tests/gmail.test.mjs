@@ -14,6 +14,7 @@ const response=body=>new Response(JSON.stringify(body));
 
 test('Gmail requires explicit read-only PKCE consent and stages only the selected attachment', async () => {
   const pdf=Buffer.from('%PDF- fictional bytes');
+  const body=Buffer.from('Case: FICT-321\nRespondent: Fictional Recipient');
   const calls=[];
   let challenge;
   const intake=createGmailIntake({origin,config,fetcher:async (input,options)=>{
@@ -34,7 +35,8 @@ test('Gmail requires explicit read-only PKCE consent and stages only the selecte
     }
     if(url.pathname.endsWith('/message-1')) return response({internalDate:123,payload:{
       headers:[{name:'From',value:'Example <client@example.test>'}],
-      parts:[{filename:'fictional.pdf',mimeType:'application/pdf',body:{attachmentId:'attachment-1',size:pdf.length}}],
+      parts:[{filename:'fictional.pdf',mimeType:'application/pdf',body:{attachmentId:'attachment-1',size:pdf.length}},
+        {mimeType:'text/plain',body:{data:body.toString('base64url'),size:body.length}}],
     }});
     if(url.pathname.endsWith('/attachments/attachment-1')) return response({data:pdf.toString('base64url')});
     throw new Error('Unexpected fixture request');
@@ -55,6 +57,11 @@ test('Gmail requires explicit read-only PKCE consent and stages only the selecte
   const attachment=await intake.act('attachment',connection.capability,items[0].candidateId);
   assert.deepEqual(attachment.bytes,pdf);
   assert.deepEqual(attachment.intake,{mailbox:config.MTCS_GMAIL_ACCOUNT,messageId:'message-1',attachmentId:'attachment-1'});
+  const cases=await intake.act('scan-cases',connection.capability);
+  assert.equal(cases.items.length,2);
+  const email=await intake.act('attachment',connection.capability,cases.items.find(item=>item.kind==='text').candidateId);
+  assert.equal(email.mime,'text/plain; charset=utf-8');
+  assert.deepEqual(email.bytes,body);
   await intake.act('disconnect',connection.capability);
   await assert.rejects(intake.act('scan',connection.capability),/expired/);
 });

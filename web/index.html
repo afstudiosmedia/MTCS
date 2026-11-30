@@ -8,6 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./affidavit-print.css" />
   <title>MTCS — Command Center</title>
 </head>
 <body>
@@ -27,6 +28,7 @@
         </div>
         <button id="vaultSubmit" class="button primary wide" type="submit" disabled>Open private vault</button>
       </form>
+      <button id="bioUnlock" class="button wide hidden" type="button">Unlock with biometrics</button>
       <button id="restoreLocked" class="button subtle wide" type="button">Restore encrypted backup</button>
       <p class="fineprint">Your case metadata is encrypted locally using a passphrase. This early version has no automatic sync or password recovery. Keep an encrypted backup.</p>
     </div>
@@ -46,7 +48,7 @@
         <button data-view="clients" class="nav-item"><span aria-hidden="true">◫</span> Clients & portals</button>
         <button data-view="settings" class="nav-item"><span aria-hidden="true">⚙</span> Security & backup</button>
       </nav>
-      <div class="side-footer"><span class="status-dot"></span> Local-only vault <small>v0.1.2 alpha</small></div>
+      <div class="side-footer"><span class="status-dot"></span> Local-only vault <small>v0.1.3 alpha</small></div>
     </aside>
     <div class="main-column">
       <header class="topbar">
@@ -73,6 +75,7 @@
   <main id="printSheet" aria-hidden="true"></main>
   <input id="restoreFile" class="hidden" type="file" accept=".json,application/json" />
   <input id="batchPdf" class="hidden" type="file" accept=".pdf,application/pdf" />
+  <input id="intakeFile" class="hidden" type="file" accept=".pdf,.txt,.eml,.jpg,.jpeg,.png,application/pdf,text/plain,message/rfc822,image/jpeg,image/png" />
   <script type="module" src="./app.js"></script>
 </body>
 </html>

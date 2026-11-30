@@ -33,7 +33,7 @@ async function gmailRequest(req,res,url) {
     const capability=req.headers.authorization?.replace(/^MTCS /,'');
     const result=await gmail.act(action,capability,url.searchParams.get('candidate'));
     if (action==='attachment') {
-      res.writeHead(200,{...headers,'Content-Type':'application/pdf',
+      res.writeHead(200,{...headers,'Content-Type':result.mime,
         'X-MTCS-Intake':Buffer.from(JSON.stringify({filename:result.filename,...result.intake})).toString('base64url'),
       }).end(result.bytes);
     } else {
@@ -46,14 +46,17 @@ async function gmailRequest(req,res,url) {
 }
 
 async function pdfRequest(req, res, url) {
+  const mime=req.headers['content-type'];
+  const type=url.pathname==='/api/document' ?
+    (mime==='message/rfc822'?'email':['image/jpeg','image/png'].includes(mime)?'image':'') : '';
   if (req.method !== 'POST' || req.headers.origin !== origin
       || req.headers['sec-fetch-site'] !== 'same-origin'
-      || req.headers['content-type'] !== 'application/pdf') {
+      || !(type || (url.pathname==='/api/pdf' && mime==='application/pdf'))) {
     res.writeHead(403).end();
     return;
   }
   if (pdfBusy) { res.writeHead(429).end('Another PDF is being processed.'); return; }
-  const selection = url.searchParams.get('pages');
+  const selection = type ? null : url.searchParams.get('pages');
   if (selection && !/^\d{1,3}(,\d{1,3}){0,199}$/.test(selection)) {
     res.writeHead(400).end('Invalid page selection.');
     return;
@@ -71,14 +74,14 @@ async function pdfRequest(req, res, url) {
       }
       chunks.push(chunk);
     }
-    const output = await processPdf(Buffer.concat(chunks,length), selection?.split(',').map(Number));
+    const output = await processPdf(Buffer.concat(chunks,length), selection?.split(',').map(Number),type);
     res.writeHead(200, {
       'Content-Type': selection ? 'application/pdf' : 'application/json',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
     }).end(output);
   } catch (error) {
-    res.writeHead(422).end('PDF processing failed. Check the file and local PDF/OCR setup.');
+    res.writeHead(422).end(type==='image'?'Image OCR failed. Check that local Tesseract is configured.':'Document processing failed. Check the file and local PDF/OCR setup.');
   } finally {
     pdfBusy = false;
   }
@@ -91,7 +94,7 @@ const server = createServer(async (req, res) => {
     if(url.pathname.startsWith('/api/gmail/') || url.pathname.startsWith('/oauth/gmail/')) {
       await gmailRequest(req,res,url); return;
     }
-    if (url.pathname === '/api/pdf') { await pdfRequest(req,res,url); return; }
+    if (url.pathname === '/api/pdf' || url.pathname === '/api/document') { await pdfRequest(req,res,url); return; }
     if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405).end(); return; }
     const path = url.pathname;
     const file = resolve(root, '.' + (path === '/' ? '/index.html' : decodeURIComponent(path)));

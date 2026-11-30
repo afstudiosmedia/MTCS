@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -119,12 +119,26 @@ try {
   const printText=await reopened.locator('#printSheet').textContent();
   assert(printText.includes('Affidavit of Attempted Service'));
   assert(printText.includes('Fictional offline attempt only'));
-  assert(printText.includes('Notary signature'));
+  assert(printText.includes('Notary Public'));
+  assert(printText.includes('Defendant / Respondent:'));
   const pdf=await reopened.pdf();
   assert.equal(pdf.subarray(0,5).toString(),'%PDF-');
+  if(process.env.MTCS_PREVIEW_PDF) await writeFile(process.env.MTCS_PREVIEW_PDF,pdf);
   await reopened.evaluate(()=>{window.print=()=>{window.mtcsTestPrinted=true;};});
   await reopened.getByRole('button',{name:'Print or save PDF'}).click();
   assert(await reopened.evaluate(()=>window.mtcsTestPrinted));
+  await reopened.locator('#closeDialog').click();
+  await reopened.getByRole('button',{name:'Scan case',exact:true}).click();
+  await reopened.locator('#fld-sourceText').fill('Case: 26-FICT-015\nCourt: Example Sessions Court\nState: Tennessee\nCounty: Sample\nPlaintiff: Example Company\nRespondent: Example Person\nService Address: 100 Fictional Way\nCourt Date: 1/12/2027');
+  await reopened.getByRole('button',{name:'Find case fields'}).click();
+  await reopened.getByRole('heading',{name:'Review scanned case'}).waitFor();
+  assert.equal(await reopened.locator('#fld-caseNumber').inputValue(),'26-FICT-015');
+  assert.equal(await reopened.locator('#fld-court').inputValue(),'Example Sessions Court');
+  assert.equal(await reopened.locator('#fld-state').inputValue(),'Tennessee');
+  assert.equal(await reopened.locator('#fld-party').inputValue(),'Example Person');
+  assert.equal(await reopened.locator('#fld-address').inputValue(),'100 Fictional Way');
+  assert.equal(await reopened.locator('#fld-courtDate').inputValue(),'2027-01-12');
+  assert.equal(await reopened.locator('#fld-clientId').inputValue(),'');
   console.log('PASS: offline persistence, backup restore, mobile-width controls, manual return, generated affidavit and PDF printing.');
 } finally {
   await context?.close();

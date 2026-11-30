@@ -10,6 +10,10 @@ import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;
 
 final class DocumentPrinter {
@@ -59,8 +63,19 @@ final class DocumentPrinter {
                 + "<style>body{color:black;background:white;font:12pt Georgia,serif;margin:16pt}"
                 + "h1{font-size:18pt}dt{font-weight:bold}dd{margin:0 0 .6em}"
                 + "li{margin-bottom:.5em;break-inside:avoid}.return-statement{white-space:pre-wrap;overflow-wrap:anywhere}"
-                + ".signature-block{break-inside:avoid}</style></head><body>" + body + "</body></html>",
+                + ".signature-block{break-inside:avoid}" + affidavitStyle() + "</style></head><body>" + body + "</body></html>",
                 "text/html", "UTF-8", null);
+    }
+
+    private String affidavitStyle() {
+        try (InputStream in = activity.getAssets().open("affidavit-print.css");
+                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[2048];
+            for (int count; (count = in.read(buffer)) != -1;) out.write(buffer, 0, count);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+            return "";
+        }
     }
 
     private PrintDocumentAdapter keepingViewAlive(WebView view) {

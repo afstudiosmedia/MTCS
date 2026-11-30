@@ -38,6 +38,7 @@ public final class MainActivity extends Activity {
     private static final String HOME = ORIGIN + "/assets/index.html";
     private static final int EXPORT = 161;
     private static final int RESTORE = 162;
+    private static final int INTAKE = 163;
     private static final int MAX_BACKUP = 25 * 1024 * 1024;
 
     private final ExecutorService files = Executors.newSingleThreadExecutor();
@@ -45,6 +46,7 @@ public final class MainActivity extends Activity {
     private WebMessagePort port;
     private PdfPreview pdfPreview;
     private DocumentPrinter documentPrinter;
+    private VaultBiometrics biometrics;
     private String exportData;
     private boolean pickerOpen;
     private long requestedReminder;
@@ -142,6 +144,7 @@ public final class MainActivity extends Activity {
         setContentView(viewport);
         viewport.requestApplyInsets();
         documentPrinter = new DocumentPrinter(this, error -> respond("print-error", error));
+        if (Build.VERSION.SDK_INT >= 30) biometrics = new VaultBiometrics(this);
         webView.loadUrl(HOME);
     }
 
@@ -160,6 +163,15 @@ public final class MainActivity extends Activity {
         try {
             JSONObject request = new JSONObject(message);
             String operation = request.getString("operation");
+            if (operation.startsWith("bio-")) { biometricRequest(operation, request); return; }
+            if ("intake-document".equals(operation)) {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                        .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "text/plain", "message/rfc822"});
+                startActivityForResult(intent, INTAKE);
+                pickerOpen = true;
+                return;
+            }
             if ("pdf-page".equals(operation)) { renderPdfPage(request); return; }
             if ("forget-pdf".equals(operation)) { if (pdfPreview != null) files.execute(pdfPreview::clear); return; }
             if ("reminder".equals(operation)) {
@@ -203,6 +215,31 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void biometricRequest(String operation, JSONObject request) {
+        if (biometrics == null) { respond("bio-status", "unavailable"); return; }
+        switch (operation) {
+            case "bio-status" -> respond("bio-status", biometrics.status());
+            case "bio-clear" -> { biometrics.clear(); respond("bio-status", biometrics.status()); }
+            case "bio-cancel" -> biometrics.cancel();
+            case "bio-enable", "bio-unlock" -> {
+                String secret = "bio-enable".equals(operation) ? request.optString("secret") : null;
+                if (secret != null && (secret.length() < 10 || secret.length() > 4096)) return;
+                int ticket = request.optInt("ticket", -1);
+                biometrics.authenticate(secret,
+                        result -> biometricReply(ticket, result, ""),
+                        error -> biometricReply(ticket, "", error));
+            }
+        }
+    }
+
+    private void biometricReply(int ticket, String secret, String error) {
+        try {
+            respond("bio-result", new JSONObject().put("ticket", ticket)
+                    .put("secret", secret).put("error", error).toString());
+            respond("bio-status", biometrics.status());
+        } catch (JSONException ignored) { }
+    }
+
     private void renderPdfPage(JSONObject request) throws JSONException {
         if (pdfPreview == null) pdfPreview = new PdfPreview(this);
         PdfPreview preview = pdfPreview;
@@ -222,7 +259,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
-        if (request != EXPORT && request != RESTORE) return;
+        if (request != EXPORT && request != RESTORE && request != INTAKE) return;
         String encrypted = exportData;
         exportData = null;
         Uri uri = intent == null ? null : intent.getData();
@@ -232,6 +269,22 @@ public final class MainActivity extends Activity {
         }
         if (request == EXPORT && encrypted == null) {
             finishPicker("error", "Export was interrupted. Unlock MTCS and retry.");
+            return;
+        }
+        if (request == INTAKE) {
+            if (pdfPreview == null) pdfPreview = new PdfPreview(this);
+            PdfPreview reader = pdfPreview;
+            files.execute(() -> {
+                try {
+                    byte[] bytes = readBounded(uri, 15 * 1024 * 1024);
+                    boolean pdf = bytes.length >= 5 && new String(bytes, 0, 5, StandardCharsets.US_ASCII).equals("%PDF-");
+                    String text = pdf ? reader.extractText(bytes)
+                            : new String(bytes, 0, Math.min(bytes.length, 120000), StandardCharsets.UTF_8);
+                    finishPicker("intake-document", text);
+                } catch (IOException | RuntimeException e) {
+                    finishPicker("error", "The selected document could not be read.");
+                }
+            });
             return;
         }
         files.execute(() -> {
@@ -254,16 +307,20 @@ public final class MainActivity extends Activity {
     }
 
     private String readBackup(Uri uri) throws IOException {
+        return new String(readBounded(uri, MAX_BACKUP), StandardCharsets.UTF_8);
+    }
+
+    private byte[] readBounded(Uri uri, int limit) throws IOException {
         try (InputStream input = getContentResolver().openInputStream(uri);
                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             if (input == null) throw new IOException();
             byte[] buffer = new byte[8192];
             int count;
             while ((count = input.read(buffer)) != -1) {
-                if (count > MAX_BACKUP - output.size()) throw new IOException();
+                if (count > limit - output.size()) throw new IOException();
                 output.write(buffer, 0, count);
             }
-            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+            return output.toByteArray();
         }
     }
 
@@ -294,6 +351,7 @@ public final class MainActivity extends Activity {
     }
 
     private void lockVault() {
+        if (biometrics != null) biometrics.cancel();
         if (pdfPreview != null) files.execute(pdfPreview::clear);
         if (documentPrinter != null) documentPrinter.clearPending();
         if (webView != null) {
@@ -302,6 +360,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (biometrics != null) biometrics.cancel();
         unregisterReceiver(screenOff);
         if (documentPrinter != null) documentPrinter.close();
         if (pdfPreview != null) files.execute(pdfPreview::close);

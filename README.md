@@ -1,6 +1,6 @@
 # MTCS Process Service Management
 
-MTCS 0.1.2 alpha manages assignments, client accounts, detainer batches, attempts, reporting, and draft service documents in a passphrase-encrypted local vault.
+MTCS 0.1.3 alpha manages assignments, client accounts, detainer batches, attempts, reporting, and draft service documents in a passphrase-encrypted local vault.
 
 ## Android
 
@@ -9,7 +9,7 @@ The Android app works offline. Create a vault or restore an encrypted MTCS backu
 Android SDK 35 and JDK 17 are used for builds. The Android Studio project is maintained. On Windows, the standalone SDK build is also available:
 
 ```powershell
-./tools/build-android.ps1 -Sdk $sdk -Keystore $existingMtcsKeystore -Output build/MTCS-0.1.2-alpha.apk
+./tools/build-android.ps1 -Sdk $sdk -Keystore $existingMtcsKeystore -Output build/MTCS-0.1.3-alpha.apk
 ```
 
 Supply the existing MTCS signing password through `MTCS_SIGNING_PASSWORD`. Keep signing material private and retain it for Android updates. The standalone build verifies alignment, the signing certificate, APK metadata, and the file hash.
@@ -43,11 +43,15 @@ In a batch, choose **Gmail intake** and authorize the business account in Google
 
 ## Field workflows
 
+On Android 11 or later with an enrolled strong biometric, unlock with your vault passphrase once and choose **More → Enable biometric unlock**. Android Keystore protects the biometric shortcut. Keep the passphrase for backups, recovery, and when biometric enrollment changes.
+
+Choose **Cases → Scan case** to read labeled fields into an editable assignment. Android can read selectable PDF text on Android 15 or later and can accept pasted email or case text. Windows accepts PDFs, saved plain-text emails, and JPEG/PNG images when local Tesseract OCR is configured. **Scan Gmail assignment label** on Windows fills from email text or PDF attachments in the authorized Gmail label. Verify the suggestions and select the client before saving.
+
 A client record identifies a reporting account. Use a separate record for each ServeManager and PST account. Record attempts offline, then mark each attempt entered and confirm it when you have reported it. Return submission and case closure are separate. Existing cases closed through the earlier return status retain their closed state.
 
 To prepare a return draft, select an attempt and verify the facts you enter. Draft revisions and their recorded attempt snapshots stay in the encrypted vault. Use the operating system's print dialog to print or save a draft as PDF. Court-approved forms, jurisdiction-specific requirements, and submission are outside the current draft workflow.
 
-Set your name and address once under **More → Process server details**. Open a case with a recorded attempt and tap **Generate affidavit** to fill a draft from the case, the recorded attempts, and your process-server details. Review the selected attempt, verify any editable facts, and save the draft. **Print or save PDF** opens the system print dialog, where you can choose a printer or save the PDF. Signing and notarization take place separately.
+Set your name, address, and optional business details under **More → Process server details**. **Generate affidavit** uses the case caption, service facts, and signature and notary sections of the universal template. Review the selected attempt, verify the editable facts, and save the draft. **Print or save PDF** opens the system print dialog. Signing and notarization take place separately.
 
 ## Validation
 

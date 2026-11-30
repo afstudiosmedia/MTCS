@@ -18,6 +18,14 @@ The owner authorized this replacement signing identity after the original 0.1.3 
 
 No client secret, downloaded OAuth JSON, refresh token, web client, or desktop client is needed by this native Android flow. Android must have functioning Google Play services for Gmail authorization. Testing-mode consent may need to be renewed. See [Google's Android authorization documentation](https://developer.android.com/identity/authorization).
 
+## Open a document from another Android app
+
+In Files, Downloads, Gmail, or another app with a document attachment, use **Open with → MTCS** or **Share → MTCS**. PDF, JPEG, and PNG files are supported. MTCS also accepts generic binary attachment MIME types but verifies the actual PDF/image signature; this does not add Word, archive, or arbitrary-file parsing.
+
+If MTCS is locked, unlock it first. The shared-document banner then offers **Import shared documents**. The original streams directly into encrypted private storage. One imported document opens OCR or its existing review; several attachments are staged individually in Document Scanner. Select the client and verify recognized fields before approving any cases. An identical file opens its existing import rather than creating a duplicate. An incoming share does not replace an unsaved form.
+
+**Dismiss shared items** clears pending URI references only. It does not remove existing records, encrypted imports, or originals in the sending app. Pending references survive activity-state restoration; temporary access may expire if the source app removes permission or the receiving task ends. Share the document again if MTCS reports expired access. No broad storage permission or unencrypted temporary document is used.
+
 ## Gmail Intake
 
 1. Unlock MTCS and tap **Gmail Intake** on Overview or in **Cases → Scan case**.

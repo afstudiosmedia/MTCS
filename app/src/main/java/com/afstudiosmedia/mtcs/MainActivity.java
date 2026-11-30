@@ -147,9 +147,22 @@ public final class MainActivity extends Activity {
         setContentView(viewport);
         viewport.requestApplyInsets();
         nativeIntake = new NativeIntake(this, this::respond);
+        if(state!=null)nativeIntake.restoreIncoming(state);
+        else nativeIntake.receiveIntent(getIntent());
         documentPrinter = new DocumentPrinter(this, error -> respond("print-error", error));
         if (Build.VERSION.SDK_INT >= 30) biometrics = new VaultBiometrics(this);
         webView.loadUrl(HOME);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if(nativeIntake!=null)nativeIntake.receiveIntent(intent);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        if(nativeIntake!=null)nativeIntake.saveIncoming(state);
+        super.onSaveInstanceState(state);
     }
 
     private static boolean localOrigin(Uri uri) {

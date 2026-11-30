@@ -6,6 +6,7 @@ export function createNativeIntake(host) {
   const {getData,change,send,modal,toast,esc,clientLabel,reviewText}=host;
   let sequence=0,epoch=0,ready=false,unlocking=null,currentJob=null,rows=[],messages=[],cursor='',mailbox='',labels=[],processing=false,messagesContext=null,ocrEdge=1600;
   const pending=new Map();
+  let externalCount=0,externalError='',externalImporting=false;
   const button=(label,action,id='')=>`<button type="button" class="button" data-native-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
   const input=(label,name,value='',type='text')=>`<div class="form-field"><label>${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}"></label></div>`;
   const detail=()=>`<label>OCR detail <select id="native-detail">${[[1000,'Fast · clear scans'],[1600,'Standard'],[2200,'Detailed · small print']].map(([value,label])=>`<option value="${value}" ${value===ocrEdge?'selected':''}>${label}</option>`).join('')}</select></label>`;
@@ -28,9 +29,11 @@ export function createNativeIntake(host) {
     })().finally(()=>{unlocking=null;});return unlocking;
   }
   function lock(){epoch++;ready=false;unlocking=null;currentJob=null;rows=[];messages=[];labels=[];mailbox='';cursor='';processing=false;messagesContext=null;
+    externalImporting=false;
     for(const item of pending.values())item.reject(new Error('Vault locked.'));pending.clear();send({operation:'intake-lock'});
   }
   function receive(type,value){
+    if(type==='intake-external-pending'){externalNotice(JSON.parse(value));return true;}
     if(type==='intake-rpc'){
       const response=JSON.parse(value),item=pending.get(response.ticket);if(item){pending.delete(response.ticket);response.error?item.reject(new Error(response.error)):item.resolve(response.result);}return true;
     }
@@ -40,6 +43,30 @@ export function createNativeIntake(host) {
       return true;
     }return false;
   }
+  function externalNotice(status){
+    if(status){externalCount=Math.max(0,Number(status.count)||0);externalError=String(status.error||'');}
+    const shown=externalCount>0||!!externalError;
+    document.getElementById('externalUnlockNotice')?.classList.toggle('hidden',!shown);
+    document.getElementById('externalImportNotice')?.classList.toggle('hidden',!shown);
+    const message=document.getElementById('externalImportMessage');
+    if(message)message.textContent=externalError||`${externalCount} shared document${externalCount===1?'':'s'} ready to import. Originals will be copied into your encrypted vault for review.`;
+    const target=document.getElementById('externalImportButton');if(target)target.disabled=!externalCount||externalImporting||processing;
+  }
+  async function checkExternal(){const ticket=epoch,status=await rpc('external-status');if(ticket===epoch)externalNotice(status);}
+  async function importExternal(){
+    if(processing||externalImporting)throw new Error('Finish or pause the current scan before importing shared documents.');
+    await unlock();const ticket=epoch;externalImporting=true;externalNotice();
+    modal('Importing shared documents','<p>Copying into encrypted private storage. No cases are created until you review the recognized fields.</p>');
+    try{
+      const result=await rpc('external-import',{ocrEdge});if(ticket!==epoch)return;
+      externalNotice({count:result.remaining,error:result.importError});
+      const jobs=result.jobs||[];
+      if(jobs.length===1&&!result.importError){const item=jobs[0];if(['ready','reviewed','partial'].includes(item.state))showReview(item);else await process(item);}
+      else{await home();toast(result.importError||`${jobs.length} document${jobs.length===1?'':'s'} imported. Open each document to recognize and review it.`);}
+    }catch(error){if(ticket===epoch){externalError=error.message;externalNotice();await home();toast(error.message);}}
+    finally{if(ticket===epoch){externalImporting=false;externalNotice();}}
+  }
+  async function clearExternal(){if(externalImporting)throw new Error('Wait for the current import to finish.');externalNotice(await rpc('external-clear'));toast('Pending shared items dismissed. Imported documents were kept.');}
   function processingView(){modal('Recognizing document',`<p>${esc(currentJob?.filename||'Document')}</p><p id="native-progress" role="status">Recognition is running. Completed pages are saved.</p>${button('Pause processing','cancel')}<p>Return to other MTCS records while processing, or pause before starting another intake.</p>`);}
   async function home(){
     if(processing){processingView();return;}
@@ -55,10 +82,10 @@ export function createNativeIntake(host) {
   async function process(job){
     if(processing)throw new Error('A document is already being processed. Pause it before starting another.');
     await change(data=>{if(!(data.pendingNativeJobs??=[]).some(item=>item.id===job.id))data.pendingNativeJobs.push({id:job.id,reviewed:false});});
-    currentJob=job;processing=true;const ticket=epoch;
+    currentJob=job;processing=true;externalNotice();const ticket=epoch;
     modal('Recognizing document',`<p>${esc(job.filename)}</p><p id="native-progress" role="status">Preparing offline recognition…</p>${button('Pause processing','cancel')}<p>Completed pages remain encrypted if the app closes. Resume from Document Scanner.</p>`);
-    try{job=await rpc('process',{id:job.id});if(ticket!==epoch)return;processing=false;showReview(job);}
-    catch(error){if(ticket!==epoch)return;processing=false;toast(error.message);await home();}
+    try{job=await rpc('process',{id:job.id});if(ticket!==epoch)return;processing=false;externalNotice();showReview(job);}
+    catch(error){if(ticket!==epoch)return;processing=false;externalNotice();toast(error.message);await home();}
   }
   async function job(id){const item=await rpc('job',{id});
     if(['ready','reviewed','partial'].includes(item.state))showReview(item);else await process(item);
@@ -140,12 +167,12 @@ export function createNativeIntake(host) {
   document.addEventListener('click',event=>{
     const target=event.target.closest('[data-native-action]');if(!target||!getData())return;
     event.preventDefault();const action=target.dataset.nativeAction,id=target.dataset.id;
-    const actions={home,gmail,connect,pick:()=>pick(false),camera:()=>pick(true),job:()=>job(id),cancel:()=>rpc('cancel'),preview:()=>preview(id),reconcile,'fill-missing':fillMissing,
+    const actions={home,gmail,connect,'external-import':importExternal,'external-clear':clearExternal,pick:()=>pick(false),camera:()=>pick(true),job:()=>job(id),cancel:()=>rpc('cancel'),preview:()=>preview(id),reconcile,'fill-missing':fillMissing,
       approve:()=>approve(false),'approve-all':()=>approve(true),'save-review':async()=>{rows=readRows();await rpc('save-job',{id:currentJob.id,state:'ready',reviewRows:rows,reviewConfig:{clientId:document.getElementById('native-client').value,mode:document.getElementById('native-mode').value,expected:Number(document.querySelector('[name="expected"]').value),name:document.querySelector('[name="batchName"]').value}});toast('Review corrections saved.');},
       account:()=>accountPage(id),'save-account':saveAccount,sync:()=>sync(false),more:()=>sync(true),download:()=>download(id),disconnect:()=>disconnect(id,false),revoke:()=>disconnect(id,true),
       'email-fields':()=>{const message=messages.find(item=>item.id===id);reviewText(message.text,{mailbox,messageId:id,clientId:getData().gmailAccounts.find(a=>a.email===mailbox)?.clientId});},
       'packet-print':()=>rpc('print',{documentId:currentJob.documentId,pages:currentJob.packet.pages})};
     const ticket=epoch;Promise.resolve().then(()=>actions[action]?.()).catch(error=>{if(ticket===epoch&&getData())toast(error.message);});
   });
-  return {home,gmail,unlock,lock,receive,packet};
+  return {home,gmail,unlock,lock,receive,packet,checkExternal};
 }

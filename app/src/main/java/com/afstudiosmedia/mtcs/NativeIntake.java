@@ -168,7 +168,7 @@ final class NativeIntake implements AutoCloseable {
                 &&source.optString("attachmentId").equals(prior.optString("attachmentId"))&&source.optString("partId").equals(prior.optString("partId"))){store.delete(id);throw new IOException("This Gmail attachment has already been imported.");}
         }
         JSONObject job=new JSONObject().put("id","job-"+UUID.randomUUID()).put("documentId",id).put("filename",name).put("sha256",sha)
-            .put("pages",new JSONArray()).put("total",0).put("state","pending").put("createdAt",System.currentTimeMillis());
+            .put("pages",new JSONArray()).put("ocrEdge",Math.max(1000,Math.min(2200,source.optInt("ocrEdge",1600)))).put("total",0).put("state","pending").put("createdAt",System.currentTimeMillis());
         for(String field:new String[]{"email","messageId","attachmentId","partId","clientId","batchId"})job.put(field,source.optString(field));
         store.writeJson(job.getString("id"),job);return job;
     }

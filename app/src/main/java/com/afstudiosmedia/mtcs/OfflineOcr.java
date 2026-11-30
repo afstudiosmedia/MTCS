@@ -94,7 +94,7 @@ final class OfflineOcr {
                     job.put("total",total);progress.update(job);
                     for(int page=pages.length()+1;page<=total;page++){
                         if(cancelled.getAsBoolean())throw new IOException("OCR paused. Resume from the last completed page.");
-                        Bitmap image=render(renderer,page,2200);
+                        Bitmap image=render(renderer,page,Math.max(1000,Math.min(2200,job.optInt("ocrEdge",1600))));
                         try{pages.put(recognize(recognizer,image,page,cancelled));}catch(PendingRecognition deferred){image=null;throw deferred;}finally{if(image!=null)image.recycle();}
                         progress.update(job);
                     }

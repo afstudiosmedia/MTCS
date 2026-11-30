@@ -34,7 +34,7 @@ A 401 clears the cached token; the next operation requests authorization again. 
 
 ## Offline Document Scanner
 
-Open **Document Scanner**, select a PDF/image, or capture a camera document. Full-resolution Camera2 JPEG capture stays in memory until encryption; the app does not create an unencrypted camera output file. Camera hardware behavior still requires phone verification.
+Open **Document Scanner**, select a PDF/image, or capture a camera document. Choose Fast for clear large-print scans, Standard for ordinary documents, or Detailed for small print. Fast, Standard, and Detailed render PDF pages with a longest edge of 1,000, 1,600, and 2,200 pixels respectively; lower detail can miss small characters and always requires review. Full-resolution Camera2 JPEG capture stays in memory until encryption; the app does not create an unencrypted camera output file. Camera hardware behavior still requires phone verification.
 
 The Latin text model is bundled in the APK. PDFs are rendered one page at a time with Android PdfRenderer; scanned pages and images use ML Kit's local recognizer. EXIF image orientation is applied. Sparse/failed page recognition tries 90°, 180°, and 270° rotations. This is not general deskew or guaranteed handwriting recognition.
 

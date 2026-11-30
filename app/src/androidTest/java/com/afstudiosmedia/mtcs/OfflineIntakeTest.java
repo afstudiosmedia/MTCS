@@ -33,7 +33,7 @@ public class OfflineIntakeTest {
     }
     @Test public void genuineOfflineScannedHundredPageOcrResumes()throws Exception{
         try(InputStream fixture=InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("fictional-50-detainers.pdf")){store.importStream(fixture,id,()->false);}
-        JSONObject job=new JSONObject().put("id","job-"+UUID.randomUUID()).put("documentId",id).put("pages",new JSONArray());
+        JSONObject job=new JSONObject().put("id","job-"+UUID.randomUUID()).put("documentId",id).put("ocrEdge",1000).put("pages",new JSONArray());
         final int[] completed={0};
         try{OfflineOcr.process(store,job,()->completed[0]>=2,value->{store.writeJson(value.getString("id"),value);completed[0]=value.getJSONArray("pages").length();});fail("Must pause after page two");}catch(IOException expected){assertTrue("Unexpected OCR error: "+expected.getMessage(),expected.getMessage()!=null&&expected.getMessage().contains("OCR paused"));}
         assertEquals(2,job.getJSONArray("pages").length());String jobId=job.getString("id");store.close();store=new SecureDocuments(context,key);job=store.readJson(jobId);

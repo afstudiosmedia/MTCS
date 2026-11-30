@@ -4,10 +4,11 @@ import { extractCaseFields } from './intake.mjs';
 
 export function createNativeIntake(host) {
   const {getData,change,send,modal,toast,esc,clientLabel,reviewText}=host;
-  let sequence=0,epoch=0,ready=false,unlocking=null,currentJob=null,rows=[],messages=[],cursor='',mailbox='',labels=[],processing=false,messagesContext=null;
+  let sequence=0,epoch=0,ready=false,unlocking=null,currentJob=null,rows=[],messages=[],cursor='',mailbox='',labels=[],processing=false,messagesContext=null,ocrEdge=1600;
   const pending=new Map();
   const button=(label,action,id='')=>`<button type="button" class="button" data-native-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
   const input=(label,name,value='',type='text')=>`<div class="form-field"><label>${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}"></label></div>`;
+  const detail=()=>`<label>OCR detail <select id="native-detail">${[[1000,'Fast · clear scans'],[1600,'Standard'],[2200,'Detailed · small print']].map(([value,label])=>`<option value="${value}" ${value===ocrEdge?'selected':''}>${label}</option>`).join('')}</select></label>`;
   const clients=value=>`<label>Client / account <select id="native-client"><option value="">Choose the client…</option>${getData().clients.map(client=>`<option value="${esc(client.id)}" ${value===client.id?'selected':''}>${esc(clientLabel(client))}</option>`).join('')}</select></label>`;
   function rpc(operation,fields={}) {
     return new Promise((resolve,reject)=>{
@@ -39,15 +40,17 @@ export function createNativeIntake(host) {
       return true;
     }return false;
   }
+  function processingView(){modal('Recognizing document',`<p>${esc(currentJob?.filename||'Document')}</p><p id="native-progress" role="status">Recognition is running. Completed pages are saved.</p>${button('Pause processing','cancel')}<p>Return to other MTCS records while processing, or pause before starting another intake.</p>`);}
   async function home(){
+    if(processing){processingView();return;}
     await unlock();const {jobs}=await rpc('jobs');
     await change(data=>{data.pendingNativeJobs=jobs.map(job=>({id:job.id,reviewed:job.state==='reviewed'}));});
-    modal('Document Scanner',`<p>Offline PDF and image recognition. Review every value before creating a case.</p><div class="inline-actions">${button('Select PDF or image','pick')}${button('Scan with camera','camera')}${button('Gmail Intake','gmail')}</div>
+    modal('Document Scanner',`<p>Offline PDF and image recognition. Review every value before creating a case.</p>${detail()}<div class="inline-actions">${button('Select PDF or image','pick')}${button('Scan with camera','camera')}${button('Gmail Intake','gmail')}</div>
       <p class="hint">Camera captures full-resolution JPEGs directly into encrypted storage. Good lighting and a steady frame improve recognition.</p><h3>Pending and reviewed documents</h3>`+
       (jobs.length?jobs.sort((a,b)=>b.createdAt-a.createdAt).map(job=>`<div class="attempt-item"><strong>${esc(job.filename)}</strong><p>${esc(job.state)} · ${job.completed??job.pages?.length??0} / ${job.total||'?'} pages · ${esc(getData().clients.find(c=>c.id===job.clientId)?.name||'Client to be reviewed')}</p>${job.error?`<p class="notice warning">${esc(job.error)}</p>`:''}${button(['ready','reviewed','partial'].includes(job.state)?'Review document':'Resume / retry OCR','job',job.id)}</div>`).join(''):'<p>No imported documents.</p>'));
   }
   async function pick(camera=false){
-    const result=await rpc(camera?'camera':'pick');await process(result);
+    const result=await rpc(camera?'camera':'pick',{ocrEdge});await process(result);
   }
   async function process(job){
     if(processing)throw new Error('A document is already being processed. Pause it before starting another.');
@@ -91,12 +94,13 @@ export function createNativeIntake(host) {
   }
   async function preview(page){const image=await rpc('preview',{documentId:currentJob.documentId,page:Number(page)}),target=document.getElementById('native-page-'+page);if(target)target.innerHTML=`<img alt="Original page ${page}" style="width:100%;height:auto" src="data:image/jpeg;base64,${image.image}">`;}
   async function gmail(){
+    if(processing){processingView();return;}
     await unlock();const accounts=getData().gmailAccounts||[];
     modal('Gmail Intake',`<p>Read-only access. Each imported document is reviewed before it becomes a case.</p>${button('Connect another Google account','connect')}${accounts.map(account=>`<div class="attempt-item"><strong>${esc(account.email)}</strong><p>${esc(account.labelName||account.label||'Label not selected')} · ${esc(getData().clients.find(c=>c.id===account.clientId)?.name||'Client not associated')}</p>${button('Select label / check assignments','account',account.email)}${button('Disconnect locally','disconnect',account.email)}${button('Revoke Google authorization','revoke',account.email)}</div>`).join('')}`);
   }
   async function connect(){const account=await rpc('connect');if(await change(data=>{const existing=(data.gmailAccounts??=[]).find(a=>a.email===account.email);if(!existing)data.gmailAccounts.push({email:account.email,label:'INBOX',labelName:'Inbox',clientId:'',authorizedAt:new Date().toISOString()});}))await accountPage(account.email);}
   async function accountPage(email){mailbox=email;messages=[];messagesContext=null;cursor='';const response=await rpc('labels',{email});if(mailbox!==email)return;labels=response.labels||[];const account=getData().gmailAccounts.find(a=>a.email===email);
-    modal('Gmail Intake',`<p>${esc(email)} · Gmail read-only authorization confirmed.</p><form id="native-account"><div class="form-grid">${clients(account.clientId)}<label>Gmail label<select id="native-label">${labels.map(label=>`<option value="${esc(label.id)}" ${label.id===account.label?'selected':''}>${esc(label.name)}</option>`).join('')}</select></label><label>Background interval (minutes)<input id="native-interval" type="number" value="${account.minutes||60}" min="15" max="1440"></label></div><p><label><input id="native-background" type="checkbox" ${account.background?'checked':''}> Allow periodic checks and generic notifications</label></p><p class="hint">Android may delay checks. This checks label metadata; documents download only when you open and review intake. Enable notification permission in Android settings.</p>${button('Save label and client association','save-account')}${button('Check assignments now','sync')}${button('Back to accounts','gmail')}</form><div id="native-messages"></div>`);
+    modal('Gmail Intake',`<p>${esc(email)} · Gmail read-only authorization confirmed.</p><form id="native-account"><div class="form-grid">${detail()}${clients(account.clientId)}<label>Gmail label<select id="native-label">${labels.map(label=>`<option value="${esc(label.id)}" ${label.id===account.label?'selected':''}>${esc(label.name)}</option>`).join('')}</select></label><label>Background interval (minutes)<input id="native-interval" type="number" value="${account.minutes||60}" min="15" max="1440"></label></div><p><label><input id="native-background" type="checkbox" ${account.background?'checked':''}> Allow periodic checks and generic notifications</label></p><p class="hint">Android may delay checks. This checks label metadata; documents download only when you open and review intake. Enable notification permission in Android settings.</p>${button('Save label and client association','save-account')}${button('Check assignments now','sync')}${button('Back to accounts','gmail')}</form><div id="native-messages"></div>`);
   }
   async function saveAccount(){
     const email=mailbox;const account=getData().gmailAccounts.find(a=>a.email===email),clientId=document.getElementById('native-client').value,label=document.getElementById('native-label').value,background=document.getElementById('native-background').checked;
@@ -116,11 +120,12 @@ export function createNativeIntake(host) {
     const attachment=message?.attachments[Number(index)];
     if(!account||!message||!attachment)throw new Error('Check assignments again before importing.');
     modal('Downloading attachment',`<p>Downloading ${esc(attachment.filename)} for ${esc(getData().clients.find(c=>c.id===account.clientId)?.name||'the selected client')} into encrypted private storage…</p>${button('Cancel download','cancel')}`);
-    const job=await rpc('download',{email:account.email,messageId,...attachment,clientId:account.clientId});await process(job);
+    const job=await rpc('download',{email:account.email,messageId,...attachment,clientId:account.clientId,ocrEdge});await process(job);
   }
   async function disconnect(email,revoke){await rpc('disconnect',{email,revoke});await change(data=>{data.gmailAccounts=(data.gmailAccounts||[]).filter(a=>a.email!==email);});await gmail();}
   async function packet(document){await unlock();modal('Original document pages',`<p>${esc(document.filename)}</p><div class="inline-actions">${document.pages.length<=10?button('Print / save packet PDF','packet-print'):''}</div>${document.pages.map(page=>`<details class="attempt-item"><summary>Original page ${page}</summary>${button('Display original page','preview',String(page))}<div id="native-page-${page}"></div></details>`).join('')}`);currentJob={documentId:document.documentId};currentJob.packet=document;}
   document.addEventListener('change',event=>{
+    if(event.target.id==='native-detail')ocrEdge=Number(event.target.value)||1600;
     if(['native-client','native-label'].includes(event.target.id)&&document.getElementById('native-account')){
       messages=[];cursor='';messagesContext=null;const target=document.getElementById('native-messages');if(target)target.textContent='Selection changed. Check assignments to load this client and label.';
     }

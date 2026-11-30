@@ -46,17 +46,29 @@ final class GmailApi {
         return get(token,"messages/"+encode(id)+"?format=full");
     }
     static void parts(JSONObject part,JSONArray attachments,StringBuilder text)throws JSONException {
+        StringBuilder html=new StringBuilder();collectParts(part,attachments,text,html);
+        if(text.length()==0&&html.length()>0){
+            String clean=html.toString().replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>","");
+            text.append(android.text.Html.fromHtml(clean,android.text.Html.FROM_HTML_MODE_LEGACY).toString());
+            if(text.length()>120000)text.setLength(120000);
+        }
+    }
+    private static void collectParts(JSONObject part,JSONArray attachments,StringBuilder text,StringBuilder html)throws JSONException {
         String mime=part.optString("mimeType"),name=part.optString("filename");JSONObject body=part.optJSONObject("body");
         if(body!=null){
             boolean document="application/pdf".equals(mime)||mime.startsWith("image/")||name.toLowerCase(java.util.Locale.ROOT).matches(".*\\.(pdf|png|jpe?g)$");
             if(document&&(body.has("attachmentId")||body.has("data")))attachments.put(new JSONObject().put("attachmentId",body.optString("attachmentId"))
                 .put("partId",part.optString("partId")).put("filename",name.isEmpty()?"document":name).put("mimeType",mime).put("size",body.optLong("size")));
-            else if("text/plain".equals(mime)&&body.has("data")&&text.length()<120000){
-                try{text.append(new String(Base64.decode(body.getString("data"),Base64.URL_SAFE),StandardCharsets.UTF_8));}catch(IllegalArgumentException ignored){}
-                if(text.length()>120000)text.setLength(120000);
+            else if(("text/plain".equals(mime)||"text/html".equals(mime))&&body.has("data")){
+                StringBuilder target="text/plain".equals(mime)?text:html;
+                if(target.length()<120000)try{
+                    String decoded=new String(java.util.Base64.getUrlDecoder().decode(body.getString("data")),StandardCharsets.UTF_8);
+                    target.append(decoded,0,Math.min(decoded.length(),120000-target.length()));
+                    if(target.length()<120000)target.append('\n');
+                }catch(IllegalArgumentException ignored){}
             }
         }
-        JSONArray children=part.optJSONArray("parts");if(children!=null)for(int i=0;i<children.length();i++)parts(children.getJSONObject(i),attachments,text);
+        JSONArray children=part.optJSONArray("parts");if(children!=null)for(int i=0;i<children.length();i++)collectParts(children.getJSONObject(i),attachments,text,html);
     }
     static JSONObject findPart(JSONObject part,String partId)throws JSONException {
         if(partId.equals(part.optString("partId")))return part;

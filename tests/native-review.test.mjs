@@ -49,3 +49,12 @@ test('conflicting court dates on matching page numbers block case approval',()=>
  assert(reconcilePages(options.rows,50).issues.some(issue=>issue.kind==='conflicting-field'&&issue.field==='courtDate'));
  assert.throws(()=>importReviewedJob(data,job,options,now),/duplicated or unmatched/);assert.equal(data.cases.length,0);
 });
+test('whole-batch approval requires all remaining cases to be selected',()=>{
+ const {data,job,options}=fixture();options.selected=options.selected.slice(0,1);
+ assert.throws(()=>importReviewedJob(data,job,options,now),/Select every remaining/);assert.equal(data.cases.length,0);
+});
+test('manual document-type correction controls assignment category and affidavit defaults',async()=>{
+ const {affidavitDefaults}=await import('../web/affidavit.mjs');const {data,job}=fixture();job.pages=job.pages.slice(0,1);const rows=recognizedRows(job);rows[0].documentType='Subpoena';
+ importReviewedJob(data,job,{clientId:'office-a',mode:'single',rows,selected:[],expected:1},now);
+ assert.equal(data.cases[0].type,'Civil');assert.equal(affidavitDefaults(data.cases[0]).documents,'Subpoena');assert.equal(data.cases[0].documents.length,1);
+});

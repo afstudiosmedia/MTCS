@@ -30,9 +30,11 @@ export function importReviewedJob(data,job,options,now) {
     const review=reconcilePages(rows,expected);issues=review.issues;
     packets=review.packets.filter(packet=>selected.includes(packet.caseNumber));
     if(!packets.length) throw new Error('Select at least one validated case pair.');
+    if(packets.some(packet=>existingNumbers.has(packet.caseNumber)))throw new Error('This case has already been imported from this document.');
     for(const packet of packets) if(issues.some(issue=>['duplicate-page','duplicate-side','missing-side','unassigned-page','conflicting-field'].includes(issue.kind)
         && issue.pages?.some(page=>packet.pages.includes(page)))) throw new Error('Resolve the selected case’s duplicated or unmatched pages first.');
     if(options.approveAll&&issues.length) throw new Error('Resolve all batch exceptions or approve individual validated cases.');
+    if(options.approveAll&&packets.length!==review.packets.filter(packet=>!existingNumbers.has(packet.caseNumber)).length)throw new Error('Select every remaining validated case, or use individual approval.');
   }
   const prepared=packets.map(packet=>{
     if(existingNumbers.has(packet.caseNumber))throw new Error('This case has already been imported from this document.');
@@ -57,7 +59,7 @@ export function importReviewedJob(data,job,options,now) {
     if(existing) {
       (existing.documents??=[]).push(document);
       for(const [key,value] of Object.entries(fields))if(value)existing[key]=value;
-    } else data.cases.push({id:uuid(),clientId,batchId:batch?.id||'',type:mode==='batch'?'Detainer':source.type||'Other',...fields,
+    } else data.cases.push({id:uuid(),clientId,batchId:batch?.id||'',type:mode==='batch'?'Detainer':/detainer/i.test(fields.documentType)?'Detainer':/\bDCS\b/i.test(fields.documentType)?'DCS':/summons|subpoena|complaint/i.test(fields.documentType)?'Civil':fields.documentType?'Other':source.type||'Other',...fields,
       caseNumber:packet.caseNumber,status:'Pending',attempts:[],returnSubmitted:false,closedAt:null,createdAt:now,
       emailRef:job.messageId||'',documents:[document],packetPages:packet.pages});
     existingNumbers.add(packet.caseNumber);

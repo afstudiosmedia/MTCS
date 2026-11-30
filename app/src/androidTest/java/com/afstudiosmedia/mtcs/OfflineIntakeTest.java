@@ -41,4 +41,18 @@ public class OfflineIntakeTest {
         assertEquals("ready",job.getString("state"));assertEquals(100,job.getJSONArray("pages").length());
         for(int page=0;page<100;page++){String text=job.getJSONArray("pages").getJSONObject(page).getString("text");assertTrue("Case number missing on page "+page,text.contains(String.format(java.util.Locale.ROOT,"26-FAKE-%03d",page/2+1)));}
     }
+    @Test public void htmlOnlyMailAndStreamingAttachmentUseLocalParsing()throws Exception {
+        String html="<p>Case: 26-FAKE-999</p><script>SHOULD_NOT_BE_PARSED</script>";
+        JSONObject part=new JSONObject().put("mimeType","text/html").put("body",new JSONObject().put("data",java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(html.getBytes())));
+        StringBuilder text=new StringBuilder();GmailApi.parts(part,new JSONArray(),text);assertTrue(text.toString().contains("26-FAKE-999"));assertFalse(text.toString().contains("SHOULD_NOT_BE_PARSED"));
+        byte[] fictional=new byte[600000];new Random(123).nextBytes(fictional);
+        byte[] response=new JSONObject().put("size",fictional.length).put("data",java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(fictional)).toString().getBytes();
+        GmailApi.Transport original=GmailApi.transport;
+        try{
+            GmailApi.transport=url->new java.net.HttpURLConnection(url){public void connect(){}public void disconnect(){}public boolean usingProxy(){return false;}public int getResponseCode(){return 200;}public InputStream getInputStream(){return new ByteArrayInputStream(response);}};
+            String hash=GmailApi.attachment("fictional-token","fictional-message","fictional-attachment",store,id,()->false);
+            assertEquals(OfflineOcr.hex(java.security.MessageDigest.getInstance("SHA-256").digest(fictional)),hash);
+            try(InputStream input=store.openStream(id)){assertArrayEquals(fictional,input.readAllBytes());}
+        }finally{GmailApi.transport=original;}
+    }
 }

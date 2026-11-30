@@ -33,4 +33,16 @@ public class GmailApiTest {
     @Test public void oversizedResponseIsBounded()throws Exception{
         body="x".repeat(6*1024*1024+1);try{GmailApi.get("fictional-test-token","labels");fail();}catch(IOException e){assertTrue(e.getMessage().contains("too large"));}
     }
+    @Test public void multipartPlainTextAndPdfMetadataAreReadWithoutGmailWrites()throws Exception {
+        String encoded=java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("Case: 26-FAKE-001".getBytes());
+        JSONObject payload=new JSONObject().put("parts",new JSONArray()
+            .put(new JSONObject().put("mimeType","text/plain").put("body",new JSONObject().put("data",encoded)))
+            .put(new JSONObject().put("mimeType","application/octet-stream").put("partId","part-1").put("filename","fictional.pdf").put("body",new JSONObject().put("attachmentId","attachment-1").put("size",1234))));
+        JSONArray attachments=new JSONArray();StringBuilder text=new StringBuilder();GmailApi.parts(payload,attachments,text);
+        assertTrue(text.toString().contains("26-FAKE-001"));assertEquals(1,attachments.length());assertEquals("attachment-1",attachments.getJSONObject(0).getString("attachmentId"));assertEquals("part-1",attachments.getJSONObject(0).getString("partId"));
+    }
+    @Test public void readableShortReturnPagesDoNotTriggerBlindRotation() {
+        assertTrue(OfflineOcr.readableUpright("Case: 26-FAKE-001\nReturn of service\nPage 2 of 2"));
+        assertFalse(OfflineOcr.readableUpright("??? unreadable short scan"));
+    }
 }

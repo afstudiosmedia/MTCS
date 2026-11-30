@@ -16,6 +16,7 @@ import java.security.MessageDigest;
 import java.util.concurrent.TimeUnit;
 
 final class OfflineOcr {
+    static boolean readableUpright(String best){return best.length()>100||best.trim().length()>=25&&java.util.regex.Pattern.compile("(?i)\\b(?:case|docket)\\s*(?:number|no\\.?|#)?\\s*[:#]?\\s*[A-Z0-9./-]*\\d[A-Z0-9./-]*").matcher(best).find();}
     private static final class PendingRecognition extends IOException {PendingRecognition(String message){super(message);}}
     private static Text awaitRecognition(com.google.android.gms.tasks.Task<Text> task,Bitmap bitmap,int page,java.util.function.BooleanSupplier cancelled)throws Exception {
         long until=android.os.SystemClock.elapsedRealtime()+180_000;
@@ -72,7 +73,7 @@ final class OfflineOcr {
                 confidence=count==0?-1:sum/count;
             }
             // Upright pages dominate normal batches. Rotations are retried for sparse/failed text.
-            if(angle==0&&best.length()>100)break;
+            if(angle==0&&readableUpright(best))break;
         }
         uncertain=best.trim().length()<30||confidence<0.8f;
         if(best.length()>120000)throw new IOException("Page text exceeds the review capacity. Split this document.");

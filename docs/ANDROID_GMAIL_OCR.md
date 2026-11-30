@@ -21,7 +21,7 @@ No client secret, downloaded OAuth JSON, refresh token, web client, or desktop c
 1. Unlock MTCS and tap **Gmail Intake** on Overview or in **Cases → Scan case**.
 2. Tap **Connect another Google account**. Google's account picker and consent UI authorize read-only Gmail access. MTCS checks Gmail's profile endpoint and displays the actual authorized email address.
 3. Select the assignment label and the correct MTCS client/account. Save the association. An account can be used with different labels by changing this selection for future imports; the captured association on an already imported document is retained.
-4. Tap **Check assignments now**. Review message subjects, senders, plain-text bodies, and document attachment names. **Load more messages** continues pagination in groups of 25.
+4. Tap **Check assignments now**. Review message subjects, senders, plain-text bodies (or locally converted HTML-only bodies), and document attachment names. **Load more messages** continues pagination in groups of 25.
 5. Import the selected PDF, JPEG, or PNG. A document is staged privately, recognized offline, and held for review. Importing an attachment never creates an active case by itself.
 
 Connections are independent. Separate MTCS client records should represent separate reporting accounts, even when one law office uses several accounts. An already staged attachment cannot silently change clients. Existing case updates require a matching client and case number.

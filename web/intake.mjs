@@ -1,4 +1,5 @@
 import { daysUntil } from './model.mjs';
+import { extractPartyFields } from './party-fields.mjs';
 
 const LABELS = {
   caseNumber: 'case(?:[ \\t]+(?:number|no\\.?|#))?|docket(?:[ \\t]+(?:number|no\\.?|#))?',
@@ -46,7 +47,7 @@ export function extractCaseFields(raw) {
     if (key==='caseNumber' && !/^[\p{L}\d][\p{L}\d./ -]{2,79}$/u.test(value)) value='';
     if (['courtDate','assignedOn','deadline'].includes(key)) value=dateValue(value);
     if (key==='address' && /^\s*[\p{L} .'-]+,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\s*$/u.test(lines[1]||'')) value+=', '+lines[1].trim();
-    if (key) add(key,value.trim());
+    if (key && !['party','address'].includes(key)) add(key,value.trim());
   }
   for (const line of text.split('\n')) {
     const state=line.match(/^\s*STATE OF ([\p{L} ]{3,30})\s*$/iu);
@@ -65,6 +66,9 @@ export function extractCaseFields(raw) {
     else conflicts.push(key);
   }
   const document=text.match(/\b(detainer|summons|subpoena|complaint|DCS)\b/i)?.[1];
+  const partyFields=extractPartyFields(text);
+  Object.assign(suggested,partyFields.suggested);
+  conflicts.push(...partyFields.conflicts);
   if(document&&!suggested.documentType)suggested.documentType=document;
   if(document)suggested.type=/detainer/i.test(document)?'Detainer':/DCS/i.test(document)?'DCS':'Civil';
   return {suggested,conflicts};

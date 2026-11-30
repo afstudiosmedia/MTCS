@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {emptyData,localDate,shiftDate,daysUntil,parseBulkRows,duplicateCase,batchStatus,stats,openActions,validateData} from '../web/model.mjs';
 
 test('a new vault has no made-up cases',()=>{
- const db=emptyData();assert.equal(db.cases.length,0);assert.deepEqual(stats(db),{active:0,due:0,returns:0,unreported:0});
+ const db=emptyData();assert.equal(db.cases.length,0);assert.deepEqual(stats(db),{active:0,due:0,returns:0,unreported:0,completed:0});
 });
 test('detainer reconciliation tracks two scanned pages per case and incomplete batches',()=>{
  const db=emptyData();db.batches.push({id:'batch-1',expected:17,pdfPages:34});

@@ -9,7 +9,7 @@ export function recognizePage(page) {
     .filter(number => /\d/.test(number));
   const unique = [...new Set(numbers)];
   const front = FRONT.test(page.text), back = BACK.test(page.text);
-  const {suggested,conflicts,evidence}=extractScannedFields(page);
+  const {suggested,conflicts,evidence,serviceInstrument,caseReferences}=extractScannedFields(page);
   return {
     ...page,
     ...suggested,
@@ -19,6 +19,8 @@ export function recognizePage(page) {
     address: suggested.address || '',
     conflicts,
     evidence,
+    serviceInstrument,caseReferences,
+    instrumentCaseNumber:serviceInstrument?suggested.caseNumber||'':'',
     ignored: false,
   };
 }

@@ -1,5 +1,6 @@
 import {extractCaseFields} from './intake.mjs';
 import {isAddressContinuation} from './party-fields.mjs';
+import {pageContext} from './packet-context.mjs';
 
 const canonical={party:'Respondent',address:'Service Address',plaintiff:'Plaintiff',caseNumber:'Case Number',court:'Court',county:'County',state:'State',courtDate:'Court Date',deadline:'Service Deadline',assignedOn:'Assignment Date',documentType:'Document Type',servedUpon:'To be served upon'};
 const compact=value=>String(value||'').replace(/\s+/g,' ').trim();
@@ -21,7 +22,7 @@ function label(raw){
   if(/^name (?:and )?address$/.test(text))return {key:'generic-combined'};
   if(/^(?:city|state|zip|zip code|postal code)$/.test(text))return {key:text==='state'?'state':'address-component'};
   if(/^(?:court state|jurisdiction state)$/.test(text))return {key:'state',jurisdiction:true};
-  if(/^(?:case|docket|file|civil action)(?: (?:number|no|n0))?$/.test(text))return {key:'caseNumber'};
+  if(/^(?:(?:court )?case|docket|file|civil action)(?: (?:number|no|n0))?$/.test(text))return {key:'caseNumber'};
   if(/^(?:court date|hearing date|trial date|hearing on)$/.test(text))return {key:'courtDate'};
   if(/^(?:service deadline|serve by|service due|deadline)$/.test(text))return {key:'deadline'};
   if(/^(?:assignment date|assigned on|date assigned)$/.test(text))return {key:'assignedOn'};
@@ -36,7 +37,7 @@ function classified(node){
 function valid(key,value){
   value=String(value||'').trim();
   if(!value||value.length>1000||/\b(?:defendant|respondent|plaintiff|petitioner)\s*[:：]/i.test(value))return '';
-  if(['party','plaintiff'].includes(key)&&/\b(?:court|warrant|summons|attorney|address|hearing)\b/i.test(value))return '';
+  if(['party','plaintiff'].includes(key)&&(!/\p{L}/u.test(value)||/\b(?:court|warrant|summons|attorney|address|hearing|petition|complaint|verified|versus|vs)\b|\s+v\.?\s+/i.test(value)))return '';
   if(key==='caseNumber'&&!/\d/.test(value))return '';
   return extractCaseFields(`${canonical[key]}: ${value}`).suggested[key]||'';
 }
@@ -59,6 +60,8 @@ function nodesFor(page){
 export function extractScannedFields(page){
   const text=[page.embeddedText||'',page.text||''].filter(Boolean).join('\n');
   const baseline=extractCaseFields(text),nodes=nodesFor(page),entries=nodes.map(node=>({node,field:classified(node)})),roles=entries.filter(entry=>entry.field?.role);
+  // OCR can put the title and neighboring header cells in one text line.
+  const context=pageContext([text,...nodes.map(node=>node.text)].join('\n'));
   const candidates=new Map();
   function add(key,value,node,method,priority){
     value=valid(key,value);if(!value)return;
@@ -104,6 +107,7 @@ export function extractScannedFields(page){
   }
   for(const field of page.formFields||[]){const found=label(field.label);if(found&&canonical[found.key]){if(found.key==='state'&&!found.jurisdiction&&field.box&&scope(field)?.field.role)continue;add(found.key,field.value,field,'PDF form field',5);}}
   for(const match of text.matchAll(/^\s*STATE OF ([\p{L} ]{2,40})\s*$/gimu))if(/\bcourt\b/i.test(text))add('state',match[1].trim(),null,'Court caption',3);
+  for(const match of text.matchAll(/^\s*IN THE .{0,80}?COURT\s+(?:OF|FOR|IN)\s+.{0,60}?COUNTY,\s*([\p{L} ]{2,30}?)(?:\s+COUNTY,.*)?\s*$/gimu))add('state',match[1].trim(),null,'Court caption',3);
   for(const {node,field}of entries){
     if(!field)continue;
     const parent=scope(node);
@@ -125,6 +129,49 @@ export function extractScannedFields(page){
       const first=local.find(item=>street.test(item.text));if(first)add('address',addressAt(first,local),first,'Respondent address block',priority(first));
     }
   }
+  if(context.serviceInstrument){
+    add('documentType',context.serviceInstrument,null,'Service instrument title',6);
+    // The notice recipient may differ from the defendant named in the caption.
+    // Match the actual service block, including centered labels below filled lines.
+    const anchors=nodes.filter(node=>/^NOTICE TO\s*[:：]/i.test(node.text)||classified(node)?.key==='servedUpon'||label(node.text)?.combined&&label(node.text)?.role==='party');
+    function pair(value){const fields=extractCaseFields('Respondent: '+value).suggested;return fields.party&&fields.address&&valid('party',fields.party)?fields:null;}
+    for(const anchor of anchors){
+      const h=Math.max(8,anchor.box[3]-anchor.box[1]);
+      const inline=anchor.text.match(/^NOTICE TO\s*[:：]\s*(.+)$/i)?.[1]||classified(anchor)?.inline;
+      const values=nodes.filter(node=>node!==anchor&&(
+        node.box[0]>=anchor.box[2]-3&&Math.abs((node.box[1]+node.box[3]-anchor.box[1]-anchor.box[3])/2)<h*.75||
+        label(anchor.text)?.combined&&node.box[3]<=anchor.box[1]+3&&anchor.box[1]-node.box[3]<h*2.5&&node.box[2]>anchor.box[0]&&node.box[0]<anchor.box[2]
+      ));
+      if(inline)values.push({...anchor,text:inline});
+      for(const node of values){let fields=pair(node.text);
+        if(!fields&&valid('party',node.text)){
+          const below=nodes.filter(item=>item.box[1]>=node.box[3]-3&&item.box[1]-node.box[3]<h*6&&Math.abs(item.box[0]-node.box[0])<55);
+          const first=below.find(item=>street.test(item.text));
+          if(first)fields=pair(node.text+'\n'+addressAt(first,below));
+        }
+        if(!fields)continue;
+        for(const key of ['party','address'])add(key,fields[key],node,'Service recipient block',6);
+        add('servedUpon',fields.party,node,'Service recipient block',6);
+      }
+    }
+    // Older saved scans can lack positions. Use only an unambiguous combined line.
+    if(!nodes.length&&/NOTICE TO\s*[:：]/i.test(text)&&/name and address of (?:the )?defendant/i.test(text)){
+      const pairs=text.split('\n').map(value=>pair(value.replace(/^NOTICE TO\s*[:：]\s*/i,''))).filter(Boolean);
+      if(pairs.length===1)for(const key of ['party','address','servedUpon'])add(key,key==='servedUpon'?pairs[0].party:pairs[0][key],null,'Service recipient block',6);
+    }
+    if(!candidates.has('caseNumber')&&/court case number/i.test(text)&&context.caseReferences.length===1)add('caseNumber',context.caseReferences[0],null,'Service instrument case number',5);
+    for(const node of nodes.length?nodes:text.split('\n').map(text=>({text}))){
+      if(node.box&&node.box[1]>300)continue;
+      const caption=node.text.match(/^(.{3,100}?)\s+(?:VS\.?|VERSUS|V\.)\s+(.{3,100}?)$/i);
+      if(!caption||!valid('party',caption[1])||!valid('party',caption[2]))continue;
+      add('plaintiff',caption[1],node,'Case caption',5);
+      // Caption fields are separate from the person to serve throughout review/save.
+      for(const [key,value]of [['captionPlaintiff',caption[1]],['captionDefendant',caption[2]]]){
+        if(!candidates.has(key))candidates.set(key,[]);
+        candidates.get(key).push({value,priority:5,evidence:{page:page.page,method:'Case caption',text:value}});
+      }
+    }
+  }
   const suggested={},conflicts=[],evidence={};
   for(const key of new Set([...Object.keys(baseline.suggested),...baseline.conflicts,...candidates.keys()])){
     const found=candidates.get(key)||[];
@@ -141,5 +188,5 @@ export function extractScannedFields(page){
     const item=values.values().next().value;suggested[key]=item.value;evidence[key]=item.evidence;
   }
   if(baseline.suggested.type)suggested.type=baseline.suggested.type;
-  return {suggested,conflicts,evidence};
+  return {suggested,conflicts,evidence,...context};
 }

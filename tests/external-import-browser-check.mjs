@@ -91,10 +91,31 @@ try{
  // Multiple attachments are staged individually and remain pending for review.
  await page.evaluate(()=>{window.nativeTest.share('two');window.nativeTest.share('three');});await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Document Scanner'}).waitFor();
  assert.equal(await page.evaluate(()=>window.nativeTest.jobs.length),3);assert.equal(await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-process').length),1);
+ // A summons recipient can differ from its caption defendant, with older supporting filings.
+ await page.locator('#closeDialog').click();
+ await page.evaluate(()=>{
+  const primary='55-DR-2020-001234.02';
+  window.nativeTest.jobs.push({id:'job-summons',documentId:'doc-summons',filename:'fictional-summons.pdf',sha256:'fictional-summons',state:'ready',reviewConfig:{mode:'batch',expected:1},reviewRows:[{page:1,party:'Stale automatic guess',editedFields:[]}],pages:[
+   {page:1,text:'NOTICE TO FILER\n'+primary},
+   {page:2,text:'SUMMONS\nState of Alabama\nCourt Case Number\n'+primary+'\nIN THE CIRCUIT COURT OF FICTIONAL COUNTY, ALABAMA\nMorgan Fictional VS Alex Example\nNOTICE TO:\nMorgan Fictional, 123 Example Lane, Demo Town, TN 11111\n(Name and Address of Defendant)'},
+   {page:3,text:'Case No.: 55-DR-2020-001234.01\nSupporting petition'}]});window.nativeTest.share('summons');
+ });
+ await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Review scanned document'}).waitFor();
+ assert.equal(await page.locator('#native-mode').inputValue(),'single');assert.equal(await page.locator('[name="1-party"]').inputValue(),'Morgan Fictional');
+ assert.equal(await page.locator('[name="1-captionDefendant"]').inputValue(),'Alex Example');assert.equal(await page.locator('[name="1-caseNumber"]').inputValue(),'55-DR-2020-001234.02');
+ assert((await page.locator('#native-pair-summary').textContent()).includes('55-DR-2020-001234.01'));
+ await page.locator('#native-client').selectOption({index:1});await page.locator('#native-verified').check();await page.getByRole('button',{name:'Save reviewed assignment'}).click();await page.getByText('1 reviewed case saved.').waitFor();
+ await page.locator('#closeDialog').click();await page.getByRole('searchbox').fill('55-DR-2020-001234.02');await page.locator('.case-title').click();
+ assert((await page.locator('.detail-list').textContent()).includes('Morgan Fictional vs Alex Example'));
+ await page.getByRole('button',{name:'Edit case',exact:true}).click();assert.equal(await page.locator('#fld-captionDefendant').inputValue(),'Alex Example');await page.locator('#closeDialog').click();
+ await page.locator('.case-title').click();await page.getByRole('button',{name:'+ Record attempt',exact:true}).click();
+ await page.locator('#fld-recipient').fill('Morgan Fictional');await page.locator('#fld-method').fill('Personal service');await page.getByRole('button',{name:'Save attempt',exact:true}).click();
+ await page.locator('.case-title').click();await page.locator('[data-action="affidavit"]').click();await page.getByRole('heading',{name:'Review generated affidavit'}).waitFor();
+ assert.equal(await page.locator('#fld-respondent').inputValue(),'Alex Example');assert.equal(await page.locator('#fld-servedUpon').inputValue(),'Morgan Fictional');assert.equal(await page.locator('#fld-plaintiff').inputValue(),'Morgan Fictional');
  await page.locator('#closeDialog').click();await page.locator('#lockNow').click();await page.locator('#vaultScreen').waitFor({state:'visible'});
  const imports=await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-external-import').length);
  await page.evaluate(()=>window.nativeTest.share('four'));await page.locator('#externalUnlockNotice').waitFor({state:'visible'});
  assert.equal(await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-external-import').length),imports);
  assert.equal(errors.length,0,errors.join('\n'));
- console.log('PASS (SIMULATED Android bridge): locked delivery, explicit import, populated review, approval-only case creation, duplicate reuse, warm delivery without discarding a form, dismiss, multiple documents, and lock gating.');
+ console.log('PASS (SIMULATED Android bridge): locked delivery, explicit import, populated review, approval-only case creation, duplicate reuse, warm delivery without discarding a form, dismiss, multiple documents, summons recipient/caption separation through saving and affidavit defaults, and lock gating.');
 }finally{await browser.close();await rm(profile,{recursive:true,force:true});}

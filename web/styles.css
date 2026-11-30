@@ -3,6 +3,13 @@
 @media(max-width:1150px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid{grid-template-columns:1fr}}
 @media(max-width:720px){.sidebar{display:none}.topbar{height:83px;padding:12px 17px}.topbar h1{font-size:23px}.topbar .eyebrow{font-size:9px}.header-actions{gap:7px}.header-actions .local-pill{display:none}.header-actions .subtle{padding:9px}.header-actions .primary{font-size:12px;padding:9px}.content-wrap{padding:22px 15px 99px}.stats{gap:10px;margin:17px 0 19px}.stat-card{min-height:118px;padding:14px}.stat-number{font-size:30px}.dashboard-grid{gap:0}.panel-head{padding:16px 14px 10px}.panel-content{padding:0 13px 15px}.case-row{grid-template-columns:1fr auto;gap:8px;padding:14px}.case-row .case-status{grid-column:2;grid-row:1}.case-row .case-actions{grid-column:1/-1;justify-content:flex-start}.bottom-nav{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:9;background:#101b26f5;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);justify-content:space-around;backdrop-filter:blur(12px)}.bottom-nav button{padding:9px 5px 10px;min-width:56px;color:var(--muted);font-size:10px;border:0;background:transparent}.bottom-nav button span{display:block;font-size:23px;margin-bottom:2px}.bottom-nav button.active{color:var(--accent)}.dialog-overlay{align-items:flex-end;padding:0}.dialog{border-radius:18px 18px 0 0;width:100%;max-height:95dvh;padding:20px 17px 27px}.form-grid{grid-template-columns:1fr}.two-col{grid-template-columns:1fr}.vault-card{padding:27px}.content-heading h2{font-size:20px}}
 :where(.pdf-text, .return-statement) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dialog { overscroll-behavior: contain; scroll-padding-block-end: 20px; }
+.affidavit-attempts li { margin-block-end: .65em; break-inside: avoid; }
+.signature-block { break-inside: avoid; }
+@media (max-width: 720px) {
+  .bottom-nav button { flex: 1; min-width: 0; min-height: 48px; }
+  .dialog-overlay .dialog { max-height: min(95dvh, 100%); }
+}
 #printSheet { display: none; }
 @media print {
   body { background: white !important; color: black !important; margin: 0; }

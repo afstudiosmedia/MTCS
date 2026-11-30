@@ -1,6 +1,6 @@
 # MTCS Process Service Management
 
-MTCS 0.1.1 alpha manages assignments, client accounts, detainer batches, attempts, reporting, and return drafts in a passphrase-encrypted local vault.
+MTCS 0.1.2 alpha manages assignments, client accounts, detainer batches, attempts, reporting, and draft service documents in a passphrase-encrypted local vault.
 
 ## Android
 
@@ -9,7 +9,7 @@ The Android app works offline. Create a vault or restore an encrypted MTCS backu
 Android SDK 35 and JDK 17 are used for builds. The Android Studio project is maintained. On Windows, the standalone SDK build is also available:
 
 ```powershell
-./tools/build-android.ps1 -Sdk $sdk -Keystore $existingMtcsKeystore -Output build/MTCS-0.1.1-alpha.apk
+./tools/build-android.ps1 -Sdk $sdk -Keystore $existingMtcsKeystore -Output build/MTCS-0.1.2-alpha.apk
 ```
 
 Supply the existing MTCS signing password through `MTCS_SIGNING_PASSWORD`. Keep signing material private and retain it for Android updates. The standalone build verifies alignment, the signing certificate, APK metadata, and the file hash.
@@ -46,6 +46,8 @@ In a batch, choose **Gmail intake** and authorize the business account in Google
 A client record identifies a reporting account. Use a separate record for each ServeManager and PST account. Record attempts offline, then mark each attempt entered and confirm it when you have reported it. Return submission and case closure are separate. Existing cases closed through the earlier return status retain their closed state.
 
 To prepare a return draft, select an attempt and verify the facts you enter. Draft revisions and their recorded attempt snapshots stay in the encrypted vault. Use the operating system's print dialog to print or save a draft as PDF. Court-approved forms, jurisdiction-specific requirements, and submission are outside the current draft workflow.
+
+Set your name and address once under **More → Process server details**. Open a case with a recorded attempt and tap **Generate affidavit** to fill a draft from the case, the recorded attempts, and your process-server details. Review the selected attempt, verify any editable facts, and save the draft. **Print or save PDF** opens the system print dialog, where you can choose a printer or save the PDF. Signing and notarization take place separately.
 
 ## Validation
 

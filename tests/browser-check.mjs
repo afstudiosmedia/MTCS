@@ -50,6 +50,7 @@ try {
   await context.setOffline(true);
   await page.getByRole('button',{name:'+ Attempt',exact:true}).click();
   await page.locator('#fld-notes').fill('Fictional offline attempt only');
+  await page.locator('#fld-method').fill('No response at the recorded address');
   await page.getByRole('button',{name:'Save attempt'}).click();
   await page.getByText(/Attempt saved/).waitFor();
   await context.setOffline(false);
@@ -94,7 +95,37 @@ try {
   await reopened.getByRole('button',{name:'Save draft revision'}).click();
   await reopened.getByRole('heading',{name:'Return draft revisions'}).waitFor();
   assert.equal((await reopened.pdf()).subarray(0,5).toString(),'%PDF-');
-  console.log('PASS: browser navigation, offline attempt, full browser restart, explicit reporting, encrypted export and restore, and return draft PDF rendering.');
+  await reopened.locator('#closeDialog').click();
+  await reopened.locator('#nav [data-view="settings"]').click();
+  await reopened.getByRole('button',{name:'Process server details'}).click();
+  await reopened.locator('#fld-name').fill('Fictional process server');
+  await reopened.locator('#fld-address').fill('Fictional process server address');
+  await reopened.getByRole('button',{name:'Save details'}).click();
+  await reopened.getByText('Process server details saved.').waitFor();
+
+  await reopened.setViewportSize({width:360,height:568});
+  const more=reopened.locator('#bottomNav [data-view="settings"]');
+  assert((await more.boundingBox()).y+(await more.boundingBox()).height<=568);
+  await reopened.locator('#bottomNav [data-view="cases"]').click();
+  await reopened.getByRole('button',{name:'EXAMPLE-001',exact:true}).click();
+  await reopened.getByRole('button',{name:'Generate affidavit'}).click();
+  assert.equal(await reopened.locator('#fld-server').inputValue(),'Fictional process server');
+  assert.equal(await reopened.locator('#fld-method').inputValue(),'No response at the recorded address');
+  assert.equal(await reopened.locator('#fld-documents').inputValue(),'Detainer');
+  await reopened.locator('#fld-court').fill('Fictional court');
+  await reopened.getByRole('checkbox',{name:/I verified/}).check();
+  await reopened.getByRole('button',{name:'Save affidavit draft'}).click();
+  await reopened.getByRole('heading',{name:'Affidavit draft revisions'}).waitFor();
+  const printText=await reopened.locator('#printSheet').textContent();
+  assert(printText.includes('Affidavit of Attempted Service'));
+  assert(printText.includes('Fictional offline attempt only'));
+  assert(printText.includes('Notary signature'));
+  const pdf=await reopened.pdf();
+  assert.equal(pdf.subarray(0,5).toString(),'%PDF-');
+  await reopened.evaluate(()=>{window.print=()=>{window.mtcsTestPrinted=true;};});
+  await reopened.getByRole('button',{name:'Print or save PDF'}).click();
+  assert(await reopened.evaluate(()=>window.mtcsTestPrinted));
+  console.log('PASS: offline persistence, backup restore, mobile-width controls, manual return, generated affidavit and PDF printing.');
 } finally {
   await context?.close();
   await rm(profile,{recursive:true,force:true});

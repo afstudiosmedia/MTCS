@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$Keystore,
     [string]$Alias = 'mtcs-release',
     [string]$BuildTools = '35.0.1',
-    [string]$Output = 'build/MTCS-0.1.1-alpha.apk'
+    [string]$Output = 'build/MTCS-0.1.2-alpha.apk'
 )
 
 $ErrorActionPreference = 'Stop'

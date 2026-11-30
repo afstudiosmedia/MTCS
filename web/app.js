@@ -1,6 +1,7 @@
 import { emptyData,validateData,localDate,shiftDate,daysUntil,stats,openActions,batchStatus,duplicateCase,parseBulkRows,caseState,caseMatches,needsReturn,hasUnreported,isClosed,clientLabel,reportingState,updateReporting,parseAttemptTime,TYPES,OUTCOMES } from './model.mjs';
 import { uuid,cryptoReady,encryptData,decryptData,isVault } from './vault.mjs';
 import { readVault, writeVault } from './storage.mjs';
+import { affidavitDefaults, affidavitTitle } from './affidavit.mjs';
 import { reconcilePages } from './detainers.mjs';
 import { readDetainerPdf, stageDetainerPdf, confirmDetainerReview, packetPdf } from './pdf-review.mjs';
 
@@ -144,7 +145,7 @@ return cases.map(c=>{let d=daysUntil(c.deadline);let severity=isClosed(c)?'good'
 return `<div class="case-row"><div><button class="clickable-title case-title" data-action="case-detail" data-id="${esc(c.id)}">${esc(c.caseNumber)}</button><div class="case-sub">${esc(c.party||'No party entered')} · ${esc(clientName(c.clientId))}</div><div class="case-sub">${esc(c.type)}${c.deadline?' · Deadline '+shortDate(c.deadline):''}</div></div><div class="case-status">${tag(label,severity)}${hasUnreported(c)?`<div style="margin-top:6px">${tag('Portal update','warning')}</div>`:''}</div><div class="case-actions"><button class="button small" data-action="case-detail" data-id="${esc(c.id)}">Open</button><button class="button small primary" data-action="new-attempt" data-id="${esc(c.id)}" ${c.returnSubmitted?'disabled':''}>+ Attempt</button></div></div>`;}).join('')}
 function batchesPage(){return `<div class="content-heading"><div><h2>Detainer batches</h2><p>One packet. Individual accountability for every case.</p></div><button class="button primary" data-action="new-batch">+ New batch</button></div><div class="notice">${isAndroid?'Track batch counts and cases here. PDF intake and packet printing are available in the Windows companion.':'Attach a batch PDF to extract text, review page pairs, and create linked print packets.'}</div><div class="panel" style="margin-top:19px">${data.batches.length?[...data.batches].reverse().map(b=>batchTile(b)).join(''):`<div class="empty"><span class="empty-icon">▧</span>No batches recorded. Create one for your next detainer packet.</div>`}</div>`;}
 function clientsPage(){return `<div class="content-heading"><div><h2>Clients & portals</h2><p>Remember which account needs which update.</p></div><button class="button primary" data-action="new-client">+ Add client</button></div><section class="panel">${data.clients.length?data.clients.map(c=>`<div class="portal-row"><div><strong>${esc(c.name)}</strong><small>${esc(c.system||'Manual')} ${c.account?' · '+esc(c.account):''}</small><small>${data.cases.filter(x=>x.clientId===c.id&&!isClosed(x)).length} open cases</small></div><div class="inline-actions">${c.url?`<a class="button small" href="${esc(c.url)}" rel="noopener noreferrer">Open portal</a>`:''}<button class="button small subtle" data-action="edit-client" data-id="${esc(c.id)}">Edit</button></div></div>`).join(''):`<div class="empty"><span class="empty-icon">◫</span>Add your ServeManager, PST, proprietary portal, and direct-email clients here. Nothing connects automatically.</div>`}</section>`}
-function settingsPage(){return `<div class="content-heading"><div><h2>Security & backups</h2><p>Keep your assignment records under your control.</p></div></div><section class="panel"><div class="panel-head"><h3>Encrypted local vault</h3></div><div class="panel-content"><div class="notice good">The case database is encrypted locally with AES-GCM using your passphrase. No case information is transmitted by this application.</div><p class="hint">Client reporting is manual. Move records between devices with an encrypted backup.</p><div class="backup-actions">${isAndroid?`<button class="button" data-action="toggle-reminder">${reminderEnabled()?'Disable deadline reminders':'Enable deadline reminders'}</button>`:''}<button class="button primary" data-action="backup">Export encrypted backup</button><button class="button" data-action="restore">Restore encrypted backup</button><button class="button subtle" data-action="lock">Lock vault</button></div><p class="fineprint">An encrypted backup still requires its original passphrase. Store the file safely. Restoring a backup replaces the data on this device after confirmation.</p></div></section>
+function settingsPage(){return `<div class="content-heading"><div><h2>Security & backups</h2><p>Keep your assignment records under your control.</p></div></div><section class="panel"><div class="panel-head"><h3>Encrypted local vault</h3></div><div class="panel-content"><div class="notice good">The case database is encrypted locally with AES-GCM using your passphrase. No case information is transmitted by this application.</div><p class="hint">Client reporting is manual. Move records between devices with an encrypted backup.</p><div class="backup-actions"><button class="button" data-action="server-profile">Process server details</button>${isAndroid?`<button class="button" data-action="toggle-reminder">${reminderEnabled()?'Disable deadline reminders':'Enable deadline reminders'}</button>`:''}<button class="button primary" data-action="backup">Export encrypted backup</button><button class="button" data-action="restore">Restore encrypted backup</button><button class="button subtle" data-action="lock">Lock vault</button></div><p class="fineprint">An encrypted backup still requires its original passphrase. Store the file safely. Restoring a backup replaces the data on this device after confirmation.</p></div></section>
   <section class="panel"><div class="panel-head"><h3>Fictional practice records</h3></div><div class="panel-content"><button class="button subtle" data-action="example">Add fictional example records (empty vault only)</button></div></section>`;}
 function render(){if(!data)return;lastTouch=Date.now();const name={dashboard:'Overview',cases:'Assignments',batches:'Detainer batches',clients:'Clients & portals',settings:'Security & backup'}[view];$('pageTitle').textContent=name;
   for(const btn of document.querySelectorAll('[data-view]'))btn.classList.toggle('active',btn.dataset.view===view);
@@ -156,20 +157,21 @@ function clientForm(existing){modal(existing?'Edit client':'Add client',`<form d
 function batchForm(existing){modal(existing?'Edit detainer batch':'New detainer batch',`<form data-form="batch" data-id="${esc(existing?.id||'')}"><div class="form-grid">${field('Batch name','name',existing?.name||`Detainers · ${localDate()}`,'text','required maxlength="120"')}${select('Client','clientId',[['','Choose client…'],...data.clients.map(c=>[c.id,clientLabel(c)])],existing?.clientId||'', 'required')}${field('Expected number of detainers','expected',existing?.expected??'','number','min="1" max="1000" required')}${field('PDF page count (if known)','pdfPages',existing?.pdfPages??'','number','min="0" max="10000"')}${field('Court date','courtDate',existing?.courtDate||'','date')}${field('Service deadline','deadline',existing?.deadline||'','date')}${field('Email subject / batch reference','source',existing?.source||'','text','maxlength="300"')}</div>${area('Notes','notes',existing?.notes||'','Original PDF remains in Gmail; link or identify it here.')}${submitRow(existing?'Save batch':'Create batch')}</form>`);}
 function caseForm(existing,defaultBatch=''){const batch=findBatch(defaultBatch)||findBatch(existing?.batchId);modal(existing?'Edit assignment':'New assignment',`<form data-form="case" data-id="${esc(existing?.id||'')}"><div class="form-grid">${field('Case number','caseNumber',existing?.caseNumber||'','text','required maxlength="160"')}${select('Client','clientId',[['','Choose client…'],...data.clients.map(c=>[c.id,clientLabel(c)])],existing?.clientId||batch?.clientId||'', 'required')}${select('Assignment type','type',TYPES.map(x=>[x,x]),existing?.type||'Detainer')}${select('Detainer batch (optional)','batchId',[['','None'],...data.batches.map(b=>[b.id,b.name])],existing?.batchId||defaultBatch)}${field('Party / defendant','party',existing?.party||'','text','maxlength="200"')}${field('Service address','address',existing?.address||'','text','maxlength="400"')}${field('Service deadline','deadline',existing?.deadline||batch?.deadline||'','date')}${field('Court','court',existing?.court||'')}${field('Assignment date','assignedOn',existing?.assignedOn||(!existing?localDate():''),'date')}${field('Court date','courtDate',existing?.courtDate||batch?.courtDate||'','date')}${select('Billing','billing',[['','Not tracked'],['Pending','Pending'],['Invoiced','Invoiced'],['Paid','Paid']],existing?.billing||'')}${field('Invoice reference','invoice',existing?.invoice||'')}${field('Email reference (optional)','emailRef',existing?.emailRef||batch?.source||'','text','maxlength="300"')}${select('Current status','status',[['Pending','Pending'],['Attempted','Attempted'],['Served','Served'],['Unable','Unable']],existing?.status||'Pending')}</div>${area('Next action / notes','notes',existing?.notes||'','What needs to happen next?')}${submitRow(existing?'Save assignment':'Add assignment')}</form>`);}
 function bulkForm(batch){modal(`Paste cases — ${batch.name}`,`<div class="notice">Add one case per line. Format: <span class="mono">CASE NUMBER | PARTY | ADDRESS | YYYY-MM-DD</span>. The last three fields are optional. No case details are guessed from the PDF.</div><form data-form="bulk" data-id="${esc(batch.id)}"><label for="bulkRows">Case list</label><textarea name="rows" id="bulkRows" style="min-height:200px" required placeholder="24-CV-1001 | Example Party | 123 Example St | 2026-12-15\n24-CV-1002 | Another Party | 456 Sample Rd | 2026-12-15"></textarea>${submitRow('Import case list')}</form>`);}
-function attemptForm(c){modal('Record a service attempt',`<p class="muted">${esc(c.caseNumber)} · ${esc(c.party)} · ${esc(clientName(c.clientId))}</p><form data-form="attempt" data-id="${esc(c.id)}"><div class="form-grid">${select('Attempt result','outcome',OUTCOMES.map(o=>[o,o]))}${field('Date and time (local)','when',new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16),'datetime-local','required')}${select('If the local time occurs twice','timeChoice',[['','Choose if applicable'],['earlier','Earlier occurrence'],['later','Later occurrence']])}</div>${area('Attempt notes','notes','','Address, circumstances, who was contacted…')}<div class="notice warning">Attempt will be marked <strong>not yet entered into the client portal</strong> until you confirm reporting.</div>${submitRow('Save attempt')}</form>`);
+function attemptForm(c){modal('Record a service attempt',`<p class="muted">${esc(c.caseNumber)} · ${esc(c.party)} · ${esc(clientName(c.clientId))}</p><form data-form="attempt" data-id="${esc(c.id)}"><div class="form-grid">${select('Attempt result','outcome',OUTCOMES.map(o=>[o,o]))}${field('Date and time (local)','when',new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16),'datetime-local','required')}${field('Person contacted or served','recipient','','text','maxlength="200"')}${field('Manner or reason','method','','text','maxlength="300"')}${field('Actual attempt address','attemptAddress',c.address,'text','maxlength="400"')}${select('If the local time occurs twice','timeChoice',[['','Choose if applicable'],['earlier','Earlier occurrence'],['later','Later occurrence']])}</div>${area('Attempt notes','notes','','Address, circumstances, who was contacted…')}<div class="notice warning">Attempt will be marked <strong>not yet entered into the client portal</strong> until you confirm reporting.</div>${submitRow('Save attempt')}</form>`);
 }
 function caseDetail(c){const attempts=[...(c.attempts||[])].reverse();const portal=findClient(c.clientId);modal(`Case ${c.caseNumber}`,`<dl class="detail-list"><dt>Client</dt><dd>${esc(clientName(c.clientId))}</dd><dt>Party</dt><dd>${esc(c.party||'Not entered')}</dd><dt>Service address</dt><dd>${esc(c.address||'Not entered')}</dd><dt>Deadline</dt><dd>${esc(shortDate(c.deadline))}</dd><dt>Court date</dt><dd>${esc(shortDate(c.courtDate))}</dd><dt>Status</dt><dd>${tag(caseState(c),isClosed(c)?'good':'neutral')}</dd><dt>Court</dt><dd>${esc(c.court||'Not set')}</dd><dt>Assigned</dt><dd>${esc(shortDate(c.assignedOn))}</dd><dt>Printed</dt><dd>${c.printedAt?esc(new Date(c.printedAt).toLocaleString()):'Pending'}</dd><dt>Billing</dt><dd>${esc([c.billing,c.invoice].filter(Boolean).join(' · ')||'Not tracked')}</dd><dt>Next action</dt><dd>${esc(c.notes||'Not specified')}</dd>${c.batchId?`<dt>Batch</dt><dd>${esc(findBatch(c.batchId)?.name||'Unknown batch')}</dd>`:''}</dl><div class="inline-actions"><button class="button primary small" data-action="new-attempt" data-id="${esc(c.id)}" ${c.returnSubmitted?'disabled':''}>+ Record attempt</button><button class="button small" data-action="edit-case" data-id="${esc(c.id)}">Edit case</button>${portal?.url?`<a class="button small" rel="noopener noreferrer" href="${esc(portal.url)}">Open ${esc(portal.system)} portal</a>`:''}<button class="button small ${c.returnSubmitted?'':'subtle'}" data-action="toggle-return" data-id="${esc(c.id)}">${c.returnSubmitted?'Reopen return':'Mark return submitted'}</button>${returnActions(c)}${caseDocument(c)}${!c.printedAt?`<button class="button small" data-action="mark-printed" data-id="${esc(c.id)}">Mark printed</button>`:''}${c.returnSubmitted?`<button class="button small" data-action="close-case" data-id="${esc(c.id)}">${isClosed(c)?'Reopen case':'Close case'}</button>`:''}</div><h3 style="margin-top:24px">Attempt history</h3>${attempts.length?attempts.map(a=>`<div class="attempt-item"><strong>${esc(a.outcome)}</strong> ${tag(reportingState(a),a.reported?'good':'warning')}<br><small>${esc(formatAttempt(a))}</small><div>${esc(a.notes||'No additional notes')}</div>${!a.reported?`<div class="inline-actions">${!a.enteredAt?`<button class="button small" data-action="mark-entered" data-id="${esc(c.id)}" data-attempt="${esc(a.id)}">Mark entered</button>`:''}<button class="button small primary" data-action="mark-reported" data-id="${esc(c.id)}" data-attempt="${esc(a.id)}">Confirm reported</button></div>`:''}</div>`).join(''):`<p class="muted">No attempts recorded.</p>`}`);}
 function batchDetail(b){const s=batchStatus(b,data);modal(b.name,`<dl class="detail-list"><dt>Client</dt><dd>${esc(clientName(b.clientId))}</dd><dt>Expected</dt><dd>${s.expected||'Not entered'} cases</dd><dt>Recorded</dt><dd>${s.actual} cases</dd><dt>PDF pages</dt><dd>${b.pdfPages||'Not entered'}${s.pageMismatch?' · mismatch with expected 2 pages/case':''}</dd><dt>Court date</dt><dd>${shortDate(b.courtDate)}</dd><dt>Service deadline</dt><dd>${shortDate(b.deadline)}</dd><dt>Email reference</dt><dd>${esc(b.source||'Not entered')}</dd></dl>${s.countMismatch||s.pageMismatch?`<div class="notice warning">Reconciliation needed: ${s.countMismatch?'the number of cases entered does not match the expected batch count. ':''}${s.pageMismatch?'The PDF page count differs from twice the expected case count.':''}</div>`:`<div class="notice good">Batch count reconciled against entered cases.</div>`}<div class="inline-actions" style="margin:17px 0"><button class="button primary small" data-action="bulk-add" data-id="${esc(b.id)}">Paste case list</button><button class="button small" data-action="add-to-batch" data-id="${esc(b.id)}">Add one case</button><button class="button small subtle" data-action="edit-batch" data-id="${esc(b.id)}">Edit batch</button>${batchDocuments(b)}</div>${b.pdf?.exceptions?.length?describeIssues(b.pdf.exceptions):''}<h3>Cases in this batch</h3>${data.cases.filter(c=>c.batchId===b.id).map(c=>`<div class="attempt-item"><button class="clickable-title" data-action="case-detail" data-id="${esc(c.id)}">${esc(c.caseNumber)}</button> · ${esc(c.party||'No party')} ${tag(caseState(c),isClosed(c)?'good':'neutral')}</div>`).join('')||`<p class="muted">No individual cases have been entered yet.</p>`}`);}
 async function saveForm(form){const f=Object.fromEntries(new FormData(form));const type=form.dataset.form;const id=form.dataset.id||'';
   if(type==='restore') return restoreBackup(f);
   if(type==='return-draft') return saveReturnDraft(id,f);
+  if(type==='server-profile') return saveServerProfile(f);
   if(type==='pdf-review') return savePdfReview(form,form.mtcsSubmitter||'save');
   closeModal();
   if(type==='client') {if(!f.name.trim())return toast('Client name is required');if(!validUrl(f.url))return toast('Portal address must use HTTPS');if(await change(d=>{const item={id:id||uuid(),name:cleanText(f.name,120),system:cleanText(f.system),account:cleanText(f.account,120),url:cleanText(f.url,1000)};const i=d.clients.findIndex(x=>x.id===id);if(i<0)d.clients.push(item);else d.clients[i]=item;}))toast('Client saved');}
   if(type==='batch'){if(findBatch(id)?.clientId!==f.clientId&&data.cases.some(item=>item.batchId===id&&item.batchId))return toast('The client account cannot change after cases are linked.');if(!findClient(f.clientId))return toast('Choose a client first');if(Number(f.expected)<1)return toast('Expected case count must be positive');if(await change(d=>{const item={...findBatch(id),id:id||uuid(),name:cleanText(f.name,120),clientId:f.clientId,expected:Number(f.expected),pdfPages:Number(f.pdfPages)||0,courtDate:f.courtDate||'',deadline:f.deadline||'',source:cleanText(f.source,300),notes:cleanText(f.notes),createdAt:findBatch(id)?.createdAt||isoNow()};const i=d.batches.findIndex(x=>x.id===id);if(i<0)d.batches.push(item);else d.batches[i]=item;}))toast('Batch saved');}
   if(type==='case') {const existing=findCase(id);if(existing?.clientId!==f.clientId&&(existing?.attempts.length||existing?.packetPages?.length))return toast('The client account cannot change after service or document activity.');if(!findClient(f.clientId))return toast('Choose a client first');if(!cleanText(f.caseNumber))return toast('Case number required');if(existing?.packetPages?.length&&existing.batchId!==f.batchId)return toast('This assignment is linked to pages in its original batch.');if(f.batchId && !findBatch(f.batchId))return toast('Batch not found');if(f.batchId && findBatch(f.batchId).clientId!==f.clientId)return toast('Batch client must match case client');if(duplicateCase(data,f.clientId,f.caseNumber,id))return toast('That case number already exists for this client');if(await change(d=>{const old=findCase(id);const item={...old,id:id||uuid(),caseNumber:cleanText(f.caseNumber,160),court:cleanText(f.court,160),assignedOn:f.assignedOn||'',billing:f.billing,invoice:cleanText(f.invoice,160),closedAt:old?old.closedAt:null,clientId:f.clientId,type:f.type,batchId:f.batchId||'',party:cleanText(f.party,200),address:cleanText(f.address,400),deadline:f.deadline||'',courtDate:f.courtDate||'',emailRef:cleanText(f.emailRef,300),notes:cleanText(f.notes),status:f.status||'Pending',returnSubmitted:old?.returnSubmitted||false,attempts:old?.attempts||[],createdAt:old?.createdAt||isoNow()};const i=d.cases.findIndex(x=>x.id===id);if(i<0)d.cases.push(item);else d.cases[i]=item;}))toast('Assignment saved');}
   if(type==='bulk') {try { const rows=parseBulkRows(f.rows);if(!rows.length)throw new Error('No cases entered');const batch=findBatch(id);const seen=new Set();for(const row of rows){const key=row.caseNumber.toLowerCase();if(seen.has(key)||duplicateCase(data,batch.clientId,row.caseNumber))throw new Error('Duplicate case number: '+row.caseNumber);seen.add(key);}if(await change(d=>{for(const row of rows)d.cases.push({id:uuid(),clientId:batch.clientId,batchId:id,caseNumber:cleanText(row.caseNumber,160),party:cleanText(row.party,200),address:cleanText(row.address,400),deadline:row.deadline||batch.deadline||'',courtDate:batch.courtDate||'',type:'Detainer',notes:'',emailRef:batch.source||'',status:'Pending',returnSubmitted:false,closedAt:null,attempts:[],createdAt:isoNow()});}))toast(`${rows.length} case(s) added`);}catch(err){toast(err.message);} }
-  if(type==='attempt') {const c=findCase(id);if(!c)return toast('Case no longer exists');let when;try{when=parseAttemptTime(f.when,f.timeChoice);}catch(error){toast(error.message);return;}if(c.returnSubmitted||isClosed(c))return toast('Reopen the return before adding attempts.');if(await change(d=>{const item=d.cases.find(x=>x.id===id);item.attempts.push({id:uuid(),outcome:f.outcome,when,localWhen:f.when,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,notes:cleanText(f.notes),reported:false});if(f.outcome==='Served')item.status='Served';else if(f.outcome==='Unable to serve')item.status='Unable';else if(item.status==='Pending')item.status='Attempted';}))toast('Attempt saved · client portal still needs updating');}
+  if(type==='attempt') {const c=findCase(id);if(!c)return toast('Case no longer exists');let when;try{when=parseAttemptTime(f.when,f.timeChoice);}catch(error){toast(error.message);return;}if(c.returnSubmitted||isClosed(c))return toast('Reopen the return before adding attempts.');if(await change(d=>{const item=d.cases.find(x=>x.id===id);item.attempts.push({id:uuid(),outcome:f.outcome,when,localWhen:f.when,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,recipient:cleanText(f.recipient,200),method:cleanText(f.method,300),address:cleanText(f.attemptAddress,400),notes:cleanText(f.notes),reported:false});if(f.outcome==='Served')item.status='Served';else if(f.outcome==='Unable to serve')item.status='Unable';else if(item.status==='Pending')item.status='Attempted';}))toast('Attempt saved · client portal still needs updating');}
 }
 async function downloadBackup(){
   const ticket=session;
@@ -264,6 +266,8 @@ window.addEventListener('mtcs-lock',setLocked);
 async function example(){if(data.cases.length||data.clients.length||data.batches.length)return toast('Examples can only be added to a completely empty vault');await change(d=>{let client=uuid(),batch=uuid();d.clients.push({id:client,name:'Example Law Office (fictional)',system:'ServeManager',account:'Demo account',url:''});d.batches.push({id:batch,name:'Example detainer batch',clientId:client,expected:3,pdfPages:6,deadline:shiftDate(2),courtDate:shiftDate(9),source:'EXAMPLE — not a real email',notes:'Fictional sample only',createdAt:isoNow()});d.cases.push({id:uuid(),clientId:client,batchId:batch,caseNumber:'EXAMPLE-001',party:'Sample Party',address:'Not a real address',deadline:shiftDate(1),courtDate:shiftDate(9),type:'Detainer',notes:'First attempt needed',emailRef:'EXAMPLE',status:'Pending',returnSubmitted:false,closedAt:null,attempts:[],createdAt:isoNow()});d.cases.push({id:uuid(),clientId:client,batchId:batch,caseNumber:'EXAMPLE-002',party:'Another Sample Party',address:'Not a real address',deadline:shiftDate(-1),courtDate:shiftDate(9),type:'Detainer',notes:'Contact client about deadline',emailRef:'EXAMPLE',status:'Attempted',returnSubmitted:false,attempts:[{id:uuid(),when:isoNow(),outcome:'No answer',notes:'Example only',reported:false}],createdAt:isoNow()});});go('dashboard');toast('Fictional examples added');}
 function handleAction(button){const action=button.dataset.action,id=button.dataset.id;if(!action)return;
   if(action==='toggle-reminder'){const next=!reminderEnabled();localStorage.setItem('mtcs-deadline-reminders',next?'yes':'no');updateReminder(next);render();return;}
+  if(action==='server-profile')return serverProfileForm();
+  if(action==='affidavit')return returnDraftForm(findCase(id),true);
   if(action==='return-draft')return returnDraftForm(findCase(id));
   if(action==='return-preview')return showReturnDraft(findCase(id),button.dataset.revision);
   if(action==='print-draft')return printDraft();
@@ -298,7 +302,7 @@ $('dialogOverlay').addEventListener('click',e=>{if(e.target===$('dialogOverlay')
 document.addEventListener('click',e=>{const button=e.target.closest('button');if(button?.dataset.action==='close-modal')closeModal();else if(button?.dataset.view && data)go(button.dataset.view);else if(button?.dataset.action && data)handleAction(button);});
 document.addEventListener('submit',e=>{if(e.target.matches('form[data-form]')){e.preventDefault();e.target.mtcsSubmitter=e.submitter?.value;void saveForm(e.target);}});
 document.addEventListener('input',e=>{if(e.target.id==='caseSearch'){search=e.target.value;const matching=data.cases.filter(c=>caseMatches(c,search,filterClient)&&(filterStatus==='all'||(filterStatus==='open'&&!isClosed(c))||(filterStatus==='closed'&&isClosed(c))||(filterStatus==='due'&&isDueWithin(c))||(filterStatus==='report'&&hasUnreported(c))));$('caseList').innerHTML=caseRows(matching);}});
-document.addEventListener('change',e=>{if(e.target.id==='statusFilter'){filterStatus=e.target.value;render();}if(e.target.id==='clientFilter'){filterClient=e.target.value;render();}});
+document.addEventListener('change',e=>{if(e.target.name==='attemptId'&&e.target.form?.elements.affidavit)fillAffidavitAttempt(e.target);if(e.target.id==='statusFilter'){filterStatus=e.target.value;render();}if(e.target.id==='clientFilter'){filterClient=e.target.value;render();}});
 const isDueWithin=c=>!c.returnSubmitted&&daysUntil(c.deadline)!==null&&daysUntil(c.deadline)<=3;
 $('restoreFile').addEventListener('change',e=>{void restoreFile(e.target.files?.[0]);e.target.value='';});
 $('batchPdf').addEventListener('change',e=>{void importBatchPdf(e.target.files?.[0]);e.target.value='';});
@@ -509,22 +513,58 @@ function disconnectGmail(){
 }
 window.addEventListener('pagehide',disconnectGmail);
 
-function returnDraftForm(item){
-  if(!item.attempts.length) return toast('Record an attempt before preparing a return draft.');
-  const prior=item.returnDrafts?.at(-1);
-  const attempts=item.attempts.map(attempt=>[attempt.id,formatAttempt(attempt)+' · '+attempt.outcome]);
-  modal('Prepare return draft','<form data-form="return-draft" data-id="'+esc(item.id)+'">'
-    +'<p class="muted">Use the form and instructions required by the court. This draft can be reviewed, printed, or saved as a PDF.</p>'
-    +'<div class="form-grid">'+select('Verified attempt','attemptId',attempts,prior?.attempt.id||attempts.at(-1)[0])
-    +field('Court','court',prior?.court||item.court,'text','required maxlength="200"')
-    +field('Recipient or person contacted','recipient',prior?.recipient||'','text','maxlength="200"')
-    +field('Manner of service or reason unserved','method',prior?.method||'','text','required maxlength="300"')
-    +field('Process server name','server',prior?.server||'','text','required maxlength="200"')
-    +field('Process server address','serverAddress',prior?.serverAddress||'','text','maxlength="400"')
-    +area('Statement of facts','statement',prior?.statement||'')
-    +'</div><p><label><input type="checkbox" name="notary" '+(prior?.notary?'checked':'')+'> Include notary signature and commission fields</label></p>'
-    +'<p><label><input type="checkbox" name="verified" required> I verified the selected attempt and the facts entered above.</label></p>'
-    +submitRow('Save draft revision')+'</form>');
+function serverProfileForm(){
+  const profile=data.serverProfile||{};
+  modal('Process server details','<form data-form="server-profile"><div class="form-grid">'
+    +field('Process server name','name',profile.name,'text','maxlength="200"')
+    +field('Process server address','address',profile.address,'text','maxlength="400"')
+    +'</div>'+submitRow('Save details')+'</form>');
+}
+
+async function saveServerProfile(form){
+  if(await change(updated=>{
+    updated.serverProfile={name:cleanText(form.name,200),address:cleanText(form.address,400)};
+  })){
+    closeModal();
+    toast('Process server details saved.');
+  }
+}
+
+function returnDraftForm(item,affidavit=false){
+  if(!item.attempts.length) return toast('Record an attempt before generating a service document.');
+  const prior=item.returnDrafts?.slice().reverse().find(revision=>Boolean(revision.affidavit)===affidavit);
+  const defaults=affidavitDefaults(item,data.serverProfile||{});
+  const source=defaults.attempts.at(-1);
+  const matchingPrior=!affidavit||prior?.attempt.id===defaults.attemptId?prior:undefined;
+  const attempts=defaults.attempts.map(attempt=>[attempt.id,formatAttempt(attempt)+' · '+attempt.outcome]);
+  modal(affidavit?'Review generated affidavit':'Prepare return draft',
+    '<form data-form="return-draft" data-id="'+esc(item.id)+'">'
+    +'<p class="muted">Verify the facts against the case record and use the form required by the court.</p>'
+    +(affidavit?'<input type="hidden" name="affidavit" value="yes"><p>'+esc(item.caseNumber)
+      +' · '+esc(item.party||'Recipient pending')+'</p>':'')
+    +'<div class="form-grid">'+select('Attempt this document attests to','attemptId',attempts,
+      affidavit?defaults.attemptId:prior?.attempt.id||defaults.attemptId)
+    +field('Court','court',defaults.court||prior?.court,'text','required maxlength="200"')
+    +field('Recipient or person contacted','recipient',matchingPrior?.recipient??(affidavit?source.recipient:''),'text','maxlength="200"')
+    +field('Manner of service or reason unserved','method',matchingPrior?.method??(affidavit?source.method:''),'text','required maxlength="300"')
+    +(affidavit?field('Documents','documents',prior?.documents||defaults.documents,'text','maxlength="400"')
+      +field('Service address','address',matchingPrior?.address??source.address??defaults.address,'text','maxlength="400"'):'')
+    +field('Process server name','server',defaults.server||prior?.server,'text','required maxlength="200"')
+    +field('Process server address','serverAddress',defaults.serverAddress||prior?.serverAddress,'text','maxlength="400"')
+    +area('Additional statement of facts','statement',matchingPrior?.statement||'')
+    +'</div><p><label><input type="checkbox" name="notary" '+((prior?.notary??affidavit)?'checked':'')+'> Include notary signature and commission fields</label></p>'
+    +(affidavit?'<h3>Recorded attempts included in the affidavit</h3>'+attemptNarrative(defaults.attempts):'')
+    +'<p><label><input type="checkbox" name="verified" required> I verified the selected attempt and the facts above.</label></p>'
+    +submitRow(affidavit?'Save affidavit draft':'Save draft revision')+'</form>');
+}
+
+function fillAffidavitAttempt(selection){
+  const item=findCase(selection.form.dataset.id);
+  const source=item?.attempts.find(attempt=>attempt.id===selection.value);
+  if(!source) return;
+  selection.form.elements.recipient.value=source.recipient||'';
+  selection.form.elements.method.value=source.method||'';
+  selection.form.elements.address.value=source.address??item.address??'';
 }
 
 async function saveReturnDraft(id,form){
@@ -535,9 +575,16 @@ async function saveReturnDraft(id,form){
     const item=updated.cases.find(candidate=>candidate.id===id);
     const attempt=item?.attempts.find(entry=>entry.id===form.attemptId);
     if(!attempt) throw new Error('Choose a current recorded attempt.');
+    const affidavit=form.affidavit==='yes';
+    if(affidavit && attempt.outcome==='Served' && !cleanText(form.recipient)) {
+      throw new Error('Enter the person actually served.');
+    }
+    const recorded=affidavitDefaults(item).attempts;
     (item.returnDrafts??=[]).push({
       id:uuid(), savedAt:isoNow(), caseNumber:item.caseNumber, party:item.party,
-      address:item.address, type:item.type, attempt:{...attempt}, court:cleanText(form.court,200),
+      address:affidavit?cleanText(form.address,400):item.address, type:item.type, attempt:{...attempt},
+      ...(affidavit?{affidavit:true,documents:cleanText(form.documents,400),recordedAttempts:recorded}:{}),
+      court:cleanText(form.court,200),
       recipient:cleanText(form.recipient,200), method:cleanText(form.method,300),
       server:cleanText(form.server,200),serverAddress:cleanText(form.serverAddress,400),
       notary:form.notary==='on',statement:cleanText(form.statement),
@@ -552,26 +599,41 @@ function formatAttempt(attempt){
 }
 
 function returnActions(item){
-  return (item.attempts.length?'<button class="button small" data-action="return-draft" data-id="'+esc(item.id)+'">Prepare return draft</button>':'')
-    +(item.returnDrafts?.length?'<button class="button small" data-action="return-preview" data-id="'+esc(item.id)+'">Return drafts</button>':'');
+  return '<button class="button small" data-action="affidavit" data-id="'+esc(item.id)+'">Generate affidavit</button>'
+    +(item.attempts.length?'<button class="button small" data-action="return-draft" data-id="'+esc(item.id)+'">Prepare return draft</button>':'')
+    +(item.returnDrafts?.length?'<button class="button small" data-action="return-preview" data-id="'+esc(item.id)+'">Saved service documents</button>':'');
+}
+
+function attemptNarrative(attempts){
+  return '<ol class="affidavit-attempts">'+attempts.map(attempt=>'<li><strong>'+esc(formatAttempt(attempt))
+    +'</strong> · '+esc(attempt.outcome)
+    +([attempt.recipient,attempt.method,attempt.address].some(Boolean)
+      ?'<div>'+esc([attempt.recipient,attempt.method,attempt.address].filter(Boolean).join(' · '))+'</div>':'')
+    +(attempt.notes?'<div class="return-statement">'+esc(attempt.notes)+'</div>':'')+'</li>').join('')+'</ol>';
 }
 
 function showReturnDraft(item,revision){
   const draft=revision?item.returnDrafts?.find(entry=>entry.id===revision):item.returnDrafts?.at(-1);
   if(!draft) return;
   const pair=(label,value)=>'<dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd>';
-  const body='<h1>Return of service draft</h1><dl class="detail-list">'
+  const title=draft.affidavit?affidavitTitle(draft.attempt)+' · Draft':'Return of service draft';
+  const body='<h1>'+esc(title)+'</h1>'
+    +(draft.affidavit?'<p>I, '+esc(draft.server)+', state under oath that the facts recorded below are true to the best of my knowledge.</p>':'')
+    +'<dl class="detail-list">'
     +pair('Court',draft.court)+pair('Case number',draft.caseNumber)+pair('Assignment',draft.type)
+    +(draft.documents?pair('Documents',draft.documents):'')
     +pair('Party',draft.party||'')+pair('Service address',draft.address||'')
     +pair('Attempt date and time',formatAttempt(draft.attempt))+pair('Recorded outcome',draft.attempt.outcome)
     +pair('Recipient or person contacted',draft.recipient)+pair('Manner or reason',draft.method)
     +pair('Process server',draft.server)+pair('Process server address',draft.serverAddress)
     +'</dl><p class="return-statement">'+esc(draft.statement)+'</p>'
-    +'<p>Process server signature _____________________ Date ____________</p>'
-    +(draft.notary?'<p>Notary signature _____________________ Date ____________</p><p>Commission expires ____________ Seal ____________</p>':'');
-  modal('Return draft revisions',body+'<div class="inline-actions">'
-    +'<button class="button primary" data-action="print-draft">Print or save draft PDF</button>'
-    +'<button class="button" data-action="return-draft" data-id="'+esc(item.id)+'">Revise draft</button></div>'
+    +(draft.affidavit?'<h2>Recorded attempts</h2>'+attemptNarrative(draft.recordedAttempts):'')
+    +'<div class="signature-block"><p>Process server signature _____________________ Date ____________</p>'
+    +(draft.notary?'<p>Sworn to or affirmed before me on ____________ by _____________________.</p><p>Notary signature _____________________</p><p>Commission expires ____________ Seal ____________</p>':'')
+    +'</div>';
+  modal(draft.affidavit?'Affidavit draft revisions':'Return draft revisions',body+'<div class="inline-actions">'
+    +'<button class="button primary" data-action="print-draft">Print or save PDF</button>'
+    +'<button class="button" data-action="'+(draft.affidavit?'affidavit':'return-draft')+'" data-id="'+esc(item.id)+'">Revise draft</button></div>'
     +'<h3>Saved revisions</h3><ul>'+[...item.returnDrafts].reverse().map(entry=>'<li><button class="button small" data-action="return-preview" data-id="'
       +esc(item.id)+'" data-revision="'+esc(entry.id)+'">'+esc(new Date(entry.savedAt).toLocaleString())+'</button></li>').join('')+'</ul>');
   $('printSheet').innerHTML=body;
@@ -581,7 +643,7 @@ function printDraft(){
   if(!$('printSheet').textContent) return;
   if(isAndroid){
     if(!backupPort) return toast('Android printing is starting. Try again.');
-    backupPort.postMessage(JSON.stringify({operation:'print-draft'}));
+    backupPort.postMessage(JSON.stringify({operation:'print-draft',document:$('printSheet').innerHTML}));
   }else window.print();
 }
 

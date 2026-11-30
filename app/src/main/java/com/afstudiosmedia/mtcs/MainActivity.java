@@ -11,7 +11,6 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.print.PrintManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
@@ -21,6 +20,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -44,6 +44,7 @@ public final class MainActivity extends Activity {
     private WebView webView;
     private WebMessagePort port;
     private PdfPreview pdfPreview;
+    private DocumentPrinter documentPrinter;
     private String exportData;
     private boolean pickerOpen;
     private long requestedReminder;
@@ -120,14 +121,27 @@ public final class MainActivity extends Activity {
                         Uri.parse(ORIGIN));
             }
         });
-        if (Build.VERSION.SDK_INT >= 35) {
-            webView.setOnApplyWindowInsetsListener((view, windowInsets) -> {
-                Insets insets = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                view.setPadding(insets.left, insets.top, insets.right, insets.bottom);
-                return windowInsets;
+        FrameLayout viewport = new FrameLayout(this);
+        viewport.setBackgroundColor(0xFF0B111A);
+        viewport.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            viewport.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                int types = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime();
+                Insets safe = windowInsets.getInsets(types);
+                FrameLayout.LayoutParams bounds = (FrameLayout.LayoutParams) webView.getLayoutParams();
+                if (bounds.leftMargin != safe.left || bounds.topMargin != safe.top
+                        || bounds.rightMargin != safe.right || bounds.bottomMargin != safe.bottom) {
+                    bounds.setMargins(safe.left, safe.top, safe.right, safe.bottom);
+                    webView.setLayoutParams(bounds);
+                }
+                return WindowInsets.CONSUMED;
             });
         }
-        setContentView(webView);
+        setContentView(viewport);
+        viewport.requestApplyInsets();
+        documentPrinter = new DocumentPrinter(this, error -> respond("print-error", error));
         webView.loadUrl(HOME);
     }
 
@@ -158,12 +172,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             if ("print-draft".equals(operation)) {
-                PrintManager printer = getSystemService(PrintManager.class);
-                if (printer != null) {
-                    printer.print("MTCS Return Draft", webView.createPrintDocumentAdapter("MTCS Return Draft"), null);
-                } else {
-                    respond("print-error", "Android printing is not available on this device.");
-                }
+                documentPrinter.print(request.optString("document"));
                 return;
             }
             if ("export".equals(operation)) {
@@ -286,6 +295,7 @@ public final class MainActivity extends Activity {
 
     private void lockVault() {
         if (pdfPreview != null) files.execute(pdfPreview::clear);
+        if (documentPrinter != null) documentPrinter.clearPending();
         if (webView != null) {
             webView.evaluateJavascript("window.dispatchEvent(new Event('mtcs-lock'))", null);
         }
@@ -293,6 +303,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         unregisterReceiver(screenOff);
+        if (documentPrinter != null) documentPrinter.close();
         if (pdfPreview != null) files.execute(pdfPreview::close);
         files.shutdown();
         if (port != null) { port.close(); port = null; }

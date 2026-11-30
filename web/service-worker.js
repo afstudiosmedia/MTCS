@@ -1,5 +1,5 @@
-const CACHE='mtcs-static-v2';
-const FILES=['./','./index.html','./styles.css','./app.js','./model.mjs','./vault.mjs','./storage.mjs','./detainers.mjs','./pdf-review.mjs','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const CACHE='mtcs-static-v3';
+const FILES=['./','./index.html','./styles.css','./app.js','./affidavit.mjs','./model.mjs','./vault.mjs','./storage.mjs','./detainers.mjs','./pdf-review.mjs','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES)).then(()=>self.skipWaiting()));
 });

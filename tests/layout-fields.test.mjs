@@ -97,3 +97,9 @@ test('completes inline county/plaintiff/recipient values when OCR drops label co
  const result=extractScannedFields({page:1,text:'',lines:[line('County DE',40,60,170),line('KALB',275,60,100),line('Plaintiff NORTH',40,120,170),line('RIVER LLC',275,120,180),line('Recipient SARAH',500,190,180),line('MARIE EXAMPLE',740,190,210)]});
  assert.equal(result.suggested.county,'DE KALB');assert.equal(result.suggested.plaintiff,'NORTH RIVER LLC');assert.equal(result.suggested.party,'SARAH MARIE EXAMPLE');
 });
+test('a separated address label does not duplicate its street or drop its aligned city line',()=>{
+ const r=extractScannedFields({page:1,text:'',lines:[line('Respondent',500,100),line('Morgan Fictional',500,125),line('Service Address:',500,160,150),line('123 Example Lane',700,160,230),line('Demo Town, TN 11111',700,185,250)]});assert.equal(r.suggested.address,'123 Example Lane, Demo Town, TN 11111');assert(!r.conflicts.includes('address'));
+});
+test('a genuine inline street keeps an indented city continuation',()=>{
+ const r=extractScannedFields({page:1,text:'',lines:[line('Service Address: 123 Example Lane',40,100,600),line('Demo Town, TN 11111',280,125,300)]});assert.equal(r.suggested.address,'123 Example Lane, Demo Town, TN 11111');
+});

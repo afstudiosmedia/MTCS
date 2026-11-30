@@ -62,4 +62,10 @@ public class LayoutOcrTest {
             assertTrue(plaintiff.contains("Fictional"));assertTrue(recipient.contains("Jordan"));assertTrue(address.contains("123"));assertNotEquals(plaintiff,recipient);assertNotEquals(recipient,address);
         }finally{SecureArchive.delete(store.directory());store.close();java.util.Arrays.fill(key,(byte)0);}
     }
+    @Test public void fieldReadsExposeActualPreprocessingPassesWithoutChangingTheOriginalBitmap()throws Exception {
+        android.graphics.Bitmap original=android.graphics.Bitmap.createBitmap(64,64,android.graphics.Bitmap.Config.ARGB_8888);original.eraseColor(0xffeeeeee);original.setPixel(16,16,0xff666666);
+        android.graphics.Bitmap contrast=OcrImage.prepare(original,false),threshold=OcrImage.prepare(original,true);
+        try{assertEquals(0xffeeeeee,original.getPixel(0,0));assertEquals(0xff666666,original.getPixel(16,16));assertEquals(0xff000000,threshold.getPixel(16,16));assertEquals(0xffffffff,threshold.getPixel(0,0));assertNotSame(original,contrast);assertNotSame(original,threshold);}
+        finally{contrast.recycle();threshold.recycle();original.recycle();}
+    }
 }

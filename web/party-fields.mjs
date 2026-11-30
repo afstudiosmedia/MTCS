@@ -58,7 +58,7 @@ function combined(value) {
   return match && name(match[1]) ? {party:name(match[1]),address:match[2]} : null;
 }
 
-export function extractPartyFields(raw) {
+export function extractPartyFields(raw,includeAlternatives=false) {
   const splitLabel=`(?:${COMBINED_LABEL}|${ADDRESS_LABEL}|${NAME_LABEL}|plaintiff|petitioner|address|court|county|state|case(?: no\\.?)?|docket|phone|email)`;
   const lines=String(raw||'').slice(0,120000).replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ')
     .split('\n').flatMap(line=>{
@@ -111,5 +111,5 @@ export function extractPartyFields(raw) {
     if(values.size===1)suggested[field]=values.values().next().value;
     else if(values.size>1)conflicts.push(field);
   }
-  return {suggested,conflicts};
+  return {suggested,conflicts,...(includeAlternatives?{alternatives:Object.fromEntries(Object.entries(candidates).map(([key,values])=>[key,[...values.values()]]))}:{})};
 }

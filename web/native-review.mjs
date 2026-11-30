@@ -2,7 +2,9 @@ import { recognizePage, reconcilePages } from './detainers.mjs';
 import { duplicateCase, daysUntil } from './model.mjs';
 import { uuid } from './vault.mjs';
 import {packetContext} from './packet-context.mjs';
-export const REVIEW_FIELDS=['caseNumber','party','address','court','county','state','plaintiff','captionPlaintiff','captionDefendant','servedUpon','deadline','courtDate','assignedOn','documentType'];
+import {unifiedPartyFields} from './review-fields.mjs';
+export const REVIEW_FIELDS=['caseNumber','party','address','court','county','state','plaintiff','captionPlaintiff','captionDefendant','servedUpon','deadline','courtDate','assignedOn','documentType','receivedBy','receivedFor'];
+export function savedReviewRows(rows){return rows.map(row=>Object.fromEntries(['page','side','ignored','editedFields','evidence',...REVIEW_FIELDS].filter(key=>row[key]!==undefined).map(key=>[key,row[key]])));}
 
 export function inferredReviewMode(rows){
   return packetContext(rows).single?'single':'batch';
@@ -17,7 +19,7 @@ export function restoreReviewedRows(rows,saved=[]){
       result[key]=old[key]||'';result.conflicts=result.conflicts.filter(field=>field!==key);
       result.evidence[key]={page:row.page,...row.evidence?.[key],...old.evidence?.[key],method:'Saved review value',text:result[key]};
     }
-    for(const key of REVIEW_FIELDS)if(old.evidence?.[key]?.cropBox)result.evidence[key]={...result.evidence[key],page:old.evidence[key].page,cropBox:old.evidence[key].cropBox};
+    for(const key of Object.keys(old.evidence||{}))if(old.evidence?.[key]?.cropBox)result.evidence[key]={...result.evidence[key],page:old.evidence[key].page,cropBox:old.evidence[key].cropBox};
     return result;
   });
 }
@@ -108,7 +110,7 @@ export function importReviewedJob(data,job,options,now) {
     batch.expected=expected;batch.nativeExceptions=issues;batch.nativeIgnoredPages=rows.filter(row=>row.ignored).map(row=>row.page);
   }
   for(const {packet,source,existing} of prepared) {
-    const fields=Object.fromEntries(REVIEW_FIELDS.filter(key=>key!=='caseNumber').map(key=>[key,String(source[key]||'').trim()]));
+    const fields=unifiedPartyFields(source,Object.fromEntries(REVIEW_FIELDS.filter(key=>key!=='caseNumber').map(key=>[key,String(source[key]||'').trim()])));
     const references=mode==='single'?packetContext(rows).references:[...new Set(rows.filter(row=>packet.pages.includes(row.page)).flatMap(row=>row.caseReferences||[]))];
     const document={jobId:job.id,documentId:job.documentId,sha256:job.sha256,filename:job.filename,pages:packet.pages,email:job.email,messageId:job.messageId,attachmentId:job.attachmentId};
     if(existing) {

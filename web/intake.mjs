@@ -29,7 +29,7 @@ function dateValue(value) {
   return iso && daysUntil(iso)!==null ? iso : '';
 }
 
-export function extractCaseFields(raw) {
+export function extractCaseFields(raw,includeAlternatives=false) {
   const text=String(raw||'').slice(0,120000).replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ');
   const matches=[...text.matchAll(fields)];
   const candidates=new Map();
@@ -83,10 +83,10 @@ export function extractCaseFields(raw) {
     else conflicts.push(key);
   }
   const document=text.match(/\b(detainer|summons|subpoena|complaint|DCS)\b/i)?.[1];
-  const partyFields=extractPartyFields(text);
+  const partyFields=extractPartyFields(text,includeAlternatives);
   Object.assign(suggested,partyFields.suggested);
   conflicts.push(...partyFields.conflicts);
   if(document&&!suggested.documentType)suggested.documentType=document;
   if(document)suggested.type=/detainer/i.test(document)?'Detainer':/DCS/i.test(document)?'DCS':'Civil';
-  return {suggested,conflicts};
+  return {suggested,conflicts,...(includeAlternatives?{alternatives:{...Object.fromEntries([...candidates].map(([key,values])=>[key,[...values.values()]])),...partyFields.alternatives}}:{})};
 }

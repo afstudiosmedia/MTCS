@@ -1,0 +1,81 @@
+/** Simulated Android bridge: exercises lock gating and the actual import/review UI. */
+import assert from 'node:assert/strict';
+import {readFile,mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createRequire} from 'node:module';
+const {chromium}=createRequire(import.meta.url)('playwright');
+const origin='https://appassets.androidplatform.net',web=join(import.meta.dirname,'../web'),profile=await mkdtemp(join(tmpdir(),'mtcs-share-ui-'));
+const browser=await chromium.launchPersistentContext(profile,{executablePath:process.env.MTCS_CHROME,serviceWorkers:'block',headless:true});
+try{
+ await browser.route(origin+'/**',async route=>{
+  const name=new URL(route.request().url()).pathname.split('/').pop();
+  try{await route.fulfill({body:await readFile(join(web,name)),contentType:name.endsWith('html')?'text/html':name.endsWith('css')?'text/css':/\.(mjs|js)$/.test(name)?'text/javascript':'image/png'});}catch{await route.fulfill({status:404});}
+ });
+ await browser.addInitScript(()=>{
+  window.nativeTest={requests:[],incoming:['one'],jobs:[],unlocked:false};
+  window.addEventListener('load',()=>{
+   const channel=new MessageChannel(),state=window.nativeTest;
+   const reply=(type,value)=>channel.port1.postMessage(JSON.stringify({type,value}));
+   state.share=id=>{if(!state.incoming.includes(id))state.incoming.push(id);reply('intake-external-pending',JSON.stringify({count:state.incoming.length,error:''}));};
+   channel.port1.onmessage=async({data})=>{
+    const request=JSON.parse(data);state.requests.push(request);let result={};
+    if(request.operation==='bio-status'){reply('bio-status','unavailable');return;}
+    if(!request.operation.startsWith('intake-'))return;
+    switch(request.operation){
+     case'intake-lock':state.unlocked=false;return;
+     case'intake-unlock':state.unlocked=true;break;
+     case'intake-external-status':result={count:state.incoming.length,error:''};break;
+     case'intake-external-clear':state.incoming=[];result={count:0,error:''};break;
+     case'intake-external-import':{
+      if(!state.unlocked)throw Error('An external document was imported while locked.');
+      const jobs=state.incoming.splice(0).map(id=>{
+       let job=state.jobs.find(job=>job.id==='job-'+id);
+       if(!job){job={id:'job-'+id,documentId:'doc-'+id,filename:'fictional-'+id+'.pdf',sha256:'fictional-'+id,pages:[],createdAt:1,state:'pending'};state.jobs.push(job);}
+       return job;
+      });result={jobs,remaining:0,importError:''};break;
+     }
+     case'intake-process':{
+      result=state.jobs.find(job=>job.id===request.id);
+      result.pages=[{page:1,text:'Case: 26-SHARED-001\nSummons\nRespondent\nJordan Example\n123 Fictional Lane\nDemo Town, TN 11111',fingerprint:'fictional-page',confidence:.98,uncertain:false}];result.state='ready';result.total=1;break;
+     }
+     case'intake-jobs':result={jobs:state.jobs};break;
+     case'intake-job':result=state.jobs.find(job=>job.id===request.id);break;
+     case'intake-save-job':Object.assign(state.jobs.find(job=>job.id===request.id),{state:request.state,reviewRows:request.reviewRows,reviewConfig:request.reviewConfig});break;
+    }
+    reply('intake-rpc',JSON.stringify({ticket:request.ticket,result,error:''}));
+   };
+   window.postMessage('mtcs-backup-channel',origin,[channel.port2]);
+  });
+ });
+ const page=await browser.newPage();page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(origin+'/assets/index.html');await page.locator('#externalUnlockNotice').waitFor({state:'visible'});
+ assert.equal(await page.evaluate(()=>window.nativeTest.requests.some(r=>r.operation==='intake-external-import'||r.operation==='intake-unlock')),false);
+ assert(!await page.locator('#vaultScreen').textContent().then(t=>t.includes('fictional-one.pdf')));
+ await page.locator('#vaultPass').fill('Fictional password 123');await page.locator('#vaultConfirm').fill('Fictional password 123');await page.locator('#vaultSubmit').click();await page.locator('#appShell').waitFor({state:'visible'});
+ await page.locator('#externalImportNotice').waitFor({state:'visible'});
+ await page.locator('#nav [data-view="settings"]').click();await page.getByRole('button',{name:'Add fictional example records'}).click();await page.getByText('Fictional examples added').waitFor();
+ await page.locator('#nav [data-view="cases"]').click();const initial=await page.locator('.case-row').count();
+ await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Detainer Batch Review'}).waitFor();
+ assert.equal(await page.locator('[name="1-party"]').inputValue(),'Jordan Example');assert.equal(await page.locator('[name="1-address"]').inputValue(),'123 Fictional Lane, Demo Town, TN 11111');
+ assert.equal(await page.locator('.case-row').count(),initial,'A case must not be created before approval.');
+ await page.locator('#native-client').selectOption({index:1});await page.locator('#native-verified').check();await page.getByRole('button',{name:'Approve selected validated cases'}).click();await page.getByText('1 reviewed case saved.').waitFor();
+ await page.locator('#closeDialog').click();await page.getByRole('searchbox').fill('26-SHARED-001');assert.equal(await page.locator('.case-row').count(),1);
+ // Warm delivery of the same attachment opens the existing review, with no new OCR or case.
+ await page.evaluate(()=>window.nativeTest.share('one'));await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Detainer Batch Review'}).waitFor();
+ assert.equal(await page.evaluate(()=>window.nativeTest.jobs.length),1);assert.equal(await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-process').length),1);
+ await page.locator('#closeDialog').click();assert.equal(await page.locator('.case-row').count(),1);
+ // An incoming share must not replace a user's unsaved form.
+ await page.locator('#newCaseTop').click();await page.locator('#fld-party').fill('Unsaved fictional correction');
+ await page.evaluate(()=>window.nativeTest.share('two'));assert.equal(await page.locator('#fld-party').inputValue(),'Unsaved fictional correction');await page.locator('#closeDialog').click();
+ await page.getByRole('button',{name:'Dismiss shared items'}).click();await page.locator('#externalImportNotice').waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>window.nativeTest.jobs.length),1);
+ // Multiple attachments are staged individually and remain pending for review.
+ await page.evaluate(()=>{window.nativeTest.share('two');window.nativeTest.share('three');});await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Document Scanner'}).waitFor();
+ assert.equal(await page.evaluate(()=>window.nativeTest.jobs.length),3);assert.equal(await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-process').length),1);
+ await page.locator('#closeDialog').click();await page.locator('#lockNow').click();await page.locator('#vaultScreen').waitFor({state:'visible'});
+ const imports=await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-external-import').length);
+ await page.evaluate(()=>window.nativeTest.share('four'));await page.locator('#externalUnlockNotice').waitFor({state:'visible'});
+ assert.equal(await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-external-import').length),imports);
+ assert.equal(errors.length,0,errors.join('\n'));
+ console.log('PASS (SIMULATED Android bridge): locked delivery, explicit import, populated review, approval-only case creation, duplicate reuse, warm delivery without discarding a form, dismiss, multiple documents, and lock gating.');
+}finally{await browser.close();await rm(profile,{recursive:true,force:true});}

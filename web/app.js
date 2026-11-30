@@ -124,6 +124,7 @@ async function unlockWith(pw,fromBiometric=false) {
     data=unlocked;passphrase=pw;ciphertext=encrypted;
     $('vaultPass').value='';$('vaultConfirm').value='';
     $('vaultScreen').classList.add('hidden');$('appShell').classList.remove('hidden');lastTouch=Date.now();render();updateReminder();
+    void nativeIntake?.checkExternal().catch(()=>{});
   } catch(err) {
     saveChain=saveChain.catch(()=>{});
     if(ticket===session) notice(err.message||'Unable to open vault');
@@ -299,6 +300,7 @@ if (isAndroid) window.addEventListener('message',event=>{
     if(type==='exported') toast('Encrypted backup saved.');
     if(type==='error') toast(value);
   };
+  void nativeIntake?.checkExternal().catch(()=>{});
 });
 window.addEventListener('mtcs-lock',setLocked);
 async function example(){if(data.cases.length||data.clients.length||data.batches.length)return toast('Examples can only be added to a completely empty vault');await change(d=>{let client=uuid(),batch=uuid();d.clients.push({id:client,name:'Example Law Office (fictional)',system:'ServeManager',account:'Demo account',url:''});d.batches.push({id:batch,name:'Example detainer batch',clientId:client,expected:3,pdfPages:6,deadline:shiftDate(2),courtDate:shiftDate(9),source:'EXAMPLE — not a real email',notes:'Fictional sample only',createdAt:isoNow()});d.cases.push({id:uuid(),clientId:client,batchId:batch,caseNumber:'EXAMPLE-001',party:'Sample Party',address:'Not a real address',deadline:shiftDate(1),courtDate:shiftDate(9),type:'Detainer',notes:'First attempt needed',emailRef:'EXAMPLE',status:'Pending',returnSubmitted:false,closedAt:null,attempts:[],createdAt:isoNow()});d.cases.push({id:uuid(),clientId:client,batchId:batch,caseNumber:'EXAMPLE-002',party:'Another Sample Party',address:'Not a real address',deadline:shiftDate(-1),courtDate:shiftDate(9),type:'Detainer',notes:'Contact client about deadline',emailRef:'EXAMPLE',status:'Attempted',returnSubmitted:false,attempts:[{id:uuid(),when:isoNow(),outcome:'No answer',notes:'Example only',reported:false}],createdAt:isoNow()});});go('dashboard');toast('Fictional examples added');}

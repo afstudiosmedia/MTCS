@@ -2,12 +2,16 @@ import { daysUntil } from './model.mjs';
 
 const LABELS = {
   caseNumber: 'case(?:[ \\t]+(?:number|no\\.?|#))?|docket(?:[ \\t]+(?:number|no\\.?|#))?',
+  assignedOn: 'assignment[ \\t]+date|assigned[ \\t]+on|date[ \\t]+assigned',
+  deadline: 'service[ \\t]+deadline|serve[ \\t]+by|service[ \\t]+due|deadline',
+  documentType: 'document[ \\t]+type|documents',
+  clientName: 'client(?:[ \\t]+account)?',
   courtDate: 'court[ \\t]+date|hearing[ \\t]+date',
   court: 'court(?:[ \\t]+name)?',
   county: 'county',
   state: 'state',
   plaintiff: 'plaintiff(?:[ \\t]*/[ \\t]*petitioner)?|petitioner',
-  party: 'defendant(?:[ \\t]*/[ \\t]*respondent)?|respondent|party[ \\t]+to[ \\t]+serve',
+  party: 'defendant(?:[ \\t]*/[ \\t]*respondent)?|respondent|party[ \\t]+to[ \\t]+serve|recipient(?:[ \\t]+name)?',
   address: '(?:service|respondent|defendant)[ \\t]+address|address[ \\t]+for[ \\t]+service',
   servedUpon: 'to[ \\t]+be[ \\t]+served[ \\t]+upon',
   receivedBy: 'received[ \\t]+by',
@@ -40,7 +44,7 @@ export function extractCaseFields(raw) {
     let value=lines[0]?.trim().slice(0,400)||'';
     if (/^[_ .—-]+$/.test(value)) value='';
     if (key==='caseNumber' && !/^[\p{L}\d][\p{L}\d./ -]{2,79}$/u.test(value)) value='';
-    if (key==='courtDate') value=dateValue(value);
+    if (['courtDate','assignedOn','deadline'].includes(key)) value=dateValue(value);
     if (key==='address' && /^\s*[\p{L} .'-]+,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\s*$/u.test(lines[1]||'')) value+=', '+lines[1].trim();
     if (key) add(key,value.trim());
   }
@@ -60,5 +64,8 @@ export function extractCaseFields(raw) {
     if (values.size===1) suggested[key]=values.values().next().value;
     else conflicts.push(key);
   }
+  const document=text.match(/\b(detainer|summons|subpoena|complaint|DCS)\b/i)?.[1];
+  if(document&&!suggested.documentType)suggested.documentType=document;
+  if(document)suggested.type=/detainer/i.test(document)?'Detainer':/DCS/i.test(document)?'DCS':'Civil';
   return {suggested,conflicts};
 }

@@ -19,6 +19,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /** Android 11+ shortcut for the existing vault passphrase. */
+@androidx.annotation.RequiresApi(30)
 final class VaultBiometrics {
     private static final String ALIAS = "mtcs-vault-biometric-v1";
     private static final String ENVELOPE = "encrypted-passphrase";

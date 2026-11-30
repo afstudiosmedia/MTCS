@@ -1,0 +1,118 @@
+package com.afstudiosmedia.mtcs;
+
+import android.content.Context;
+import android.graphics.*;
+import android.graphics.pdf.PdfRenderer;
+import android.os.ParcelFileDescriptor;
+import android.util.Base64;
+import androidx.exifinterface.media.ExifInterface;
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.*;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+import org.json.*;
+import java.io.*;
+import java.security.MessageDigest;
+import java.util.concurrent.TimeUnit;
+
+final class OfflineOcr {
+    static boolean readableUpright(String best){return best.length()>100||best.trim().length()>=25&&java.util.regex.Pattern.compile("(?i)\\b(?:case|docket)\\s*(?:number|no\\.?|#)?\\s*[:#]?\\s*[A-Z0-9./-]*\\d[A-Z0-9./-]*").matcher(best).find();}
+    private static final class PendingRecognition extends IOException {PendingRecognition(String message){super(message);}}
+    private static Text awaitRecognition(com.google.android.gms.tasks.Task<Text> task,Bitmap bitmap,int page,java.util.function.BooleanSupplier cancelled)throws Exception {
+        long until=android.os.SystemClock.elapsedRealtime()+180_000;
+        while(true){
+            boolean pause=cancelled.getAsBoolean(),timeout=android.os.SystemClock.elapsedRealtime()>=until;
+            if(pause||timeout){
+                String message=pause?"OCR paused. Resume from the last completed page.":"OCR timed out on page "+page+". Saved pages are preserved; retry this document.";
+                if(!task.isComplete()){
+                    task.addOnCompleteListener(Runnable::run,ignored->bitmap.recycle());
+                    throw new PendingRecognition(message);
+                }
+                throw new IOException(message);
+            }
+            try{return Tasks.await(task,1,TimeUnit.SECONDS);}catch(java.util.concurrent.TimeoutException waiting){/* Keep cancellation responsive while the local engine works. */}
+        }
+    }
+    static String hex(byte[] bytes){StringBuilder b=new StringBuilder();for(byte v:bytes)b.append(String.format(java.util.Locale.ROOT,"%02x",v&255));return b.toString();}
+    static boolean isPdf(SecureDocuments store,String id)throws IOException {
+        try(InputStream in=store.openStream(id)){byte[] b=new byte[5];int n=in.read(b);return n==5&&new String(b,java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF-");}
+    }
+    static Bitmap render(PdfRenderer renderer,int number,int edge)throws IOException {
+        try(PdfRenderer.Page page=renderer.openPage(number-1)){
+            double scale=(double)edge/Math.max(page.getWidth(),page.getHeight());
+            Bitmap image=Bitmap.createBitmap(Math.max(1,(int)(page.getWidth()*scale)),Math.max(1,(int)(page.getHeight()*scale)),Bitmap.Config.ARGB_8888);
+            image.eraseColor(Color.WHITE);page.render(image,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);return image;
+        }
+    }
+    static Bitmap image(SecureDocuments store,String id)throws IOException {
+        BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+        try(InputStream in=store.openStream(id)){BitmapFactory.decodeStream(in,null,bounds);}
+        if(bounds.outWidth<1||bounds.outHeight<1)throw new IOException("Choose a readable PDF, JPEG, or PNG image.");
+        BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=1;
+        while(Math.max(bounds.outWidth,bounds.outHeight)/options.inSampleSize>2400)options.inSampleSize*=2;
+        Bitmap bitmap;try(InputStream in=store.openStream(id)){bitmap=BitmapFactory.decodeStream(in,null,options);}
+        if(bitmap==null)throw new IOException("This image could not be decoded.");
+        try(InputStream in=store.openStream(id)){
+            ExifInterface exif=new ExifInterface(in);Matrix transform=new Matrix();
+            int orientation=exif.getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL);
+            switch(orientation){case 2->transform.setScale(-1,1);case 3->transform.setRotate(180);case 4->{transform.setRotate(180);transform.postScale(-1,1);}case 5->{transform.setRotate(90);transform.postScale(-1,1);}case 6->transform.setRotate(90);case 7->{transform.setRotate(270);transform.postScale(-1,1);}case 8->transform.setRotate(270);}
+            if(!transform.isIdentity()){Bitmap rotated=Bitmap.createBitmap(bitmap,0,0,bitmap.getWidth(),bitmap.getHeight(),transform,true);if(rotated!=bitmap)bitmap.recycle();bitmap=rotated;}
+        }catch(IOException ignored){}
+        return bitmap;
+    }
+    static JSONObject recognize(TextRecognizer recognizer,Bitmap bitmap,int number,java.util.function.BooleanSupplier cancelled)throws Exception {
+        String best="";int chosen=0;boolean uncertain=true;float confidence=-1;
+        for(int angle:new int[]{0,90,180,270}){
+            if(cancelled.getAsBoolean())throw new IOException("OCR paused. Resume after unlocking MTCS.");
+            Text text=awaitRecognition(recognizer.process(InputImage.fromBitmap(bitmap,angle)),bitmap,number,cancelled);
+            if(text.getText().length()>best.length()){
+                best=text.getText();chosen=angle;float sum=0;int count=0;
+                for(Text.TextBlock block:text.getTextBlocks())for(Text.Line line:block.getLines())for(Text.Element element:line.getElements()){
+                    Float score=element.getConfidence();if(score!=null){sum+=score;count++;}
+                }
+                confidence=count==0?-1:sum/count;
+            }
+            // Upright pages dominate normal batches. Rotations are retried for sparse/failed text.
+            if(angle==0&&readableUpright(best))break;
+        }
+        uncertain=best.trim().length()<30||confidence<0.8f;
+        if(best.length()>120000)throw new IOException("Page text exceeds the review capacity. Split this document.");
+        MessageDigest pixelsHash=MessageDigest.getInstance("SHA-256");
+        int width=bitmap.getWidth();int[] pixels=new int[width*32];java.nio.ByteBuffer bytes=java.nio.ByteBuffer.allocate(pixels.length*4);
+        for(int y=0;y<bitmap.getHeight();y+=32){int height=Math.min(32,bitmap.getHeight()-y);bitmap.getPixels(pixels,0,width,0,y,width,height);
+            bytes.clear();bytes.asIntBuffer().put(pixels,0,width*height);pixelsHash.update(bytes.array(),0,width*height*4);}
+        String fingerprint=hex(pixelsHash.digest());
+        return new JSONObject().put("page",number).put("text",best).put("fingerprint",fingerprint).put("rotation",chosen).put("confidence",confidence).put("uncertain",uncertain);
+    }
+    interface Progress {void update(JSONObject job)throws Exception;}
+    static void process(SecureDocuments store,JSONObject job,java.util.function.BooleanSupplier cancelled,Progress progress)throws Exception {
+        String id=job.getString("documentId");JSONArray pages=job.getJSONArray("pages");
+        TextRecognizer recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+        try {
+            if(isPdf(store,id)){
+                try(ParcelFileDescriptor descriptor=store.descriptor(id);PdfRenderer renderer=new PdfRenderer(descriptor)){
+                    int total=renderer.getPageCount();if(total>2000)throw new IOException("PDF exceeds 2,000 pages. Split the batch before OCR.");
+                    job.put("total",total);progress.update(job);
+                    for(int page=pages.length()+1;page<=total;page++){
+                        if(cancelled.getAsBoolean())throw new IOException("OCR paused. Resume from the last completed page.");
+                        Bitmap image=render(renderer,page,Math.max(1000,Math.min(2200,job.optInt("ocrEdge",1600))));
+                        try{pages.put(recognize(recognizer,image,page,cancelled));}catch(PendingRecognition deferred){image=null;throw deferred;}finally{if(image!=null)image.recycle();}
+                        progress.update(job);
+                    }
+                }
+            }else if(pages.length()==0){
+                job.put("total",1);Bitmap image=image(store,id);
+                try{pages.put(recognize(recognizer,image,1,cancelled));}catch(PendingRecognition deferred){image=null;throw deferred;}finally{if(image!=null)image.recycle();}progress.update(job);
+            }
+            job.put("state","ready");progress.update(job);
+        }finally{recognizer.close();}
+    }
+    static String preview(SecureDocuments store,String id,int number)throws Exception {
+        Bitmap bitmap;
+        if(isPdf(store,id)){try(ParcelFileDescriptor descriptor=store.descriptor(id);PdfRenderer renderer=new PdfRenderer(descriptor)){bitmap=render(renderer,number,1400);}}
+        else bitmap=image(store,id);
+        try(ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            bitmap.compress(Bitmap.CompressFormat.JPEG,85,out);return Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP);
+        }finally{bitmap.recycle();}
+    }
+}

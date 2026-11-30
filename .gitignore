@@ -35,3 +35,6 @@ case-data/
 *.pfx
 *credentials*.json
 *token*.json
+
+__pycache__/
+*.pyc

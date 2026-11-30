@@ -6,7 +6,7 @@ export function affidavitDefaults(item, profile = {}) {
     attemptId: selected?.id || '',
     court: item.court || '',
     address: item.address || '',
-    documents: item.type || '',
+    documents: item.documentType || item.type || '',
     server: profile.name || '',
     serverAddress: profile.address || '',
     notary: true,

@@ -34,6 +34,54 @@ final class OfflineOcr {
         }
     }
     static String hex(byte[] bytes){StringBuilder b=new StringBuilder();for(byte v:bytes)b.append(String.format(java.util.Locale.ROOT,"%02x",v&255));return b.toString();}
+    private static JSONArray box(float left,float top,float right,float bottom,int width,int height)throws JSONException {
+        return new JSONArray().put(Math.round(left*1000/width)).put(Math.round(top*1000/height)).put(Math.round(right*1000/width)).put(Math.round(bottom*1000/height));
+    }
+    private static JSONArray layout(Text text,int width,int height)throws JSONException {
+        JSONArray lines=new JSONArray();int group=0;
+        for(Text.TextBlock block:text.getTextBlocks()){
+            for(Text.Line line:block.getLines()){
+                Rect bounds=line.getBoundingBox();if(bounds==null||lines.length()>=1500)continue;
+                JSONArray words=new JSONArray();
+                for(Text.Element element:line.getElements()){
+                    Rect r=element.getBoundingBox();if(r!=null&&words.length()<250)words.put(new JSONObject().put("text",element.getText()).put("box",box(r.left,r.top,r.right,r.bottom,width,height)));
+                }
+                lines.put(new JSONObject().put("text",line.getText()).put("box",box(bounds.left,bounds.top,bounds.right,bounds.bottom,width,height)).put("block",group).put("confidence",line.getConfidence()).put("words",words).put("source","ocr"));
+            }group++;
+        }return lines;
+    }
+    @android.annotation.TargetApi(35)
+    private static JSONObject embedded(PdfRenderer renderer,int number)throws Exception {
+        try(PdfRenderer.Page page=renderer.openPage(number-1)){
+            StringBuilder text=new StringBuilder();JSONArray lines=new JSONArray(),fields=new JSONArray();int block=0;
+            for(android.graphics.pdf.content.PdfPageTextContent content:page.getTextContents()){
+                String value=content.getText();if(value==null||value.trim().isEmpty())continue;
+                if(text.length()+value.length()>120000)throw new IOException("Page text exceeds the review capacity. Split this document.");
+                text.append(value).append('\n');String[] parts=value.split("\\r?\\n");java.util.List<RectF> bounds=content.getBounds();
+                // Per-line bounds are used only when their association is known.
+                if(parts.length==bounds.size())for(int i=0;i<parts.length&&lines.length()<1500;i++){
+                    RectF r=bounds.get(i);lines.put(new JSONObject().put("text",parts[i]).put("box",box(r.left,r.top,r.right,r.bottom,page.getWidth(),page.getHeight())).put("block",block).put("source","pdf-text"));
+                }else if(bounds.size()==1&&parts.length==1&&lines.length()<1500){
+                    RectF r=bounds.get(0);lines.put(new JSONObject().put("text",value).put("box",box(r.left,r.top,r.right,r.bottom,page.getWidth(),page.getHeight())).put("block",block).put("source","pdf-text"));
+                }
+                block++;
+            }
+            try{for(android.graphics.pdf.models.FormWidgetInfo widget:page.getFormWidgetInfos()){
+                String value=widget.getTextValue(),label=widget.getAccessibilityLabel();if(value==null||value.trim().isEmpty()||fields.length()>=500)continue;
+                Rect r=widget.getWidgetRect();JSONArray bounds=box(r.left,r.top,r.right,r.bottom,page.getWidth(),page.getHeight());
+                fields.put(new JSONObject().put("label",label==null?"":label).put("value",value).put("box",bounds));
+                if(lines.length()<1500)lines.put(new JSONObject().put("text",value).put("box",bounds).put("block",block++).put("source","pdf-form"));
+            }}catch(UnsupportedOperationException unsupportedForm){/* Text and raster recognition remain available. */}
+            return new JSONObject().put("page",number).put("text",text.toString()).put("lines",lines).put("formFields",fields)
+                .put("engine","pdf-text").put("confidence",-1).put("rotation",0).put("uncertain",false)
+                .put("textOnly",page.getImageContents().isEmpty()&&(lines.length()>0||fields.length()>0)&&(text.toString().trim().length()>=80||fields.length()>0));
+        }
+    }
+    private static String fingerprint(Bitmap bitmap)throws Exception {
+        MessageDigest hash=MessageDigest.getInstance("SHA-256");int width=bitmap.getWidth();int[] pixels=new int[width*32];java.nio.ByteBuffer bytes=java.nio.ByteBuffer.allocate(pixels.length*4);
+        for(int y=0;y<bitmap.getHeight();y+=32){int height=Math.min(32,bitmap.getHeight()-y);bitmap.getPixels(pixels,0,width,0,y,width,height);bytes.clear();bytes.asIntBuffer().put(pixels,0,width*height);hash.update(bytes.array(),0,width*height*4);}
+        return hex(hash.digest());
+    }
     static boolean isPdf(SecureDocuments store,String id)throws IOException {
         try(InputStream in=store.openStream(id)){byte[] b=new byte[5];int n=in.read(b);return n==5&&new String(b,java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF-");}
     }
@@ -49,7 +97,7 @@ final class OfflineOcr {
         try(InputStream in=store.openStream(id)){BitmapFactory.decodeStream(in,null,bounds);}
         if(bounds.outWidth<1||bounds.outHeight<1)throw new IOException("Choose a readable PDF, JPEG, or PNG image.");
         BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=1;
-        while(Math.max(bounds.outWidth,bounds.outHeight)/options.inSampleSize>2400)options.inSampleSize*=2;
+        while(Math.max(bounds.outWidth,bounds.outHeight)/options.inSampleSize>3200)options.inSampleSize*=2;
         Bitmap bitmap;try(InputStream in=store.openStream(id)){bitmap=BitmapFactory.decodeStream(in,null,options);}
         if(bitmap==null)throw new IOException("This image could not be decoded.");
         try(InputStream in=store.openStream(id)){
@@ -61,7 +109,7 @@ final class OfflineOcr {
         return bitmap;
     }
     static JSONObject recognize(TextRecognizer recognizer,Bitmap bitmap,int number,java.util.function.BooleanSupplier cancelled)throws Exception {
-        String best="";int chosen=0;boolean uncertain=true;float confidence=-1;
+        String best="";int chosen=0;boolean uncertain=true;float confidence=-1;JSONArray bestLines=new JSONArray();
         for(int angle:new int[]{0,90,180,270}){
             if(cancelled.getAsBoolean())throw new IOException("OCR paused. Resume after unlocking MTCS.");
             Text text=awaitRecognition(recognizer.process(InputImage.fromBitmap(bitmap,angle)),bitmap,number,cancelled);
@@ -71,18 +119,19 @@ final class OfflineOcr {
                     Float score=element.getConfidence();if(score!=null){sum+=score;count++;}
                 }
                 confidence=count==0?-1:sum/count;
+                bestLines=layout(text,angle%180==0?bitmap.getWidth():bitmap.getHeight(),angle%180==0?bitmap.getHeight():bitmap.getWidth());
             }
             // Upright pages dominate normal batches. Rotations are retried for sparse/failed text.
             if(angle==0&&readableUpright(best))break;
         }
         uncertain=best.trim().length()<30||confidence<0.8f;
         if(best.length()>120000)throw new IOException("Page text exceeds the review capacity. Split this document.");
-        MessageDigest pixelsHash=MessageDigest.getInstance("SHA-256");
-        int width=bitmap.getWidth();int[] pixels=new int[width*32];java.nio.ByteBuffer bytes=java.nio.ByteBuffer.allocate(pixels.length*4);
-        for(int y=0;y<bitmap.getHeight();y+=32){int height=Math.min(32,bitmap.getHeight()-y);bitmap.getPixels(pixels,0,width,0,y,width,height);
-            bytes.clear();bytes.asIntBuffer().put(pixels,0,width*height);pixelsHash.update(bytes.array(),0,width*height*4);}
-        String fingerprint=hex(pixelsHash.digest());
-        return new JSONObject().put("page",number).put("text",best).put("fingerprint",fingerprint).put("rotation",chosen).put("confidence",confidence).put("uncertain",uncertain);
+        return new JSONObject().put("page",number).put("text",best).put("lines",bestLines).put("engine","ocr").put("fingerprint",fingerprint(bitmap)).put("rotation",chosen).put("confidence",confidence).put("uncertain",uncertain);
+    }
+    private static JSONObject rasterPage(PdfRenderer renderer,TextRecognizer recognizer,int number,int edge,java.util.function.BooleanSupplier cancelled)throws Exception {
+        Bitmap image=render(renderer,number,edge);
+        try{return recognize(recognizer,image,number,cancelled).put("detailEdge",edge);}
+        catch(PendingRecognition deferred){image=null;throw deferred;}finally{if(image!=null)image.recycle();}
     }
     interface Progress {void update(JSONObject job)throws Exception;}
     static void process(SecureDocuments store,JSONObject job,java.util.function.BooleanSupplier cancelled,Progress progress)throws Exception {
@@ -95,8 +144,22 @@ final class OfflineOcr {
                     job.put("total",total);progress.update(job);
                     for(int page=pages.length()+1;page<=total;page++){
                         if(cancelled.getAsBoolean())throw new IOException("OCR paused. Resume from the last completed page.");
-                        Bitmap image=render(renderer,page,Math.max(1000,Math.min(2200,job.optInt("ocrEdge",1600))));
-                        try{pages.put(recognize(recognizer,image,page,cancelled));}catch(PendingRecognition deferred){image=null;throw deferred;}finally{if(image!=null)image.recycle();}
+                        JSONObject direct=null;
+                        if(android.os.Build.VERSION.SDK_INT>=35)try{direct=embedded(renderer,page);}catch(Exception unavailable){/* PDF text/form APIs are optional; use bundled OCR. */}
+                        JSONObject result;
+                        if(direct!=null&&direct.optBoolean("textOnly")){
+                            result=direct;Bitmap thumb=render(renderer,page,600);try{result.put("fingerprint",fingerprint(thumb));}finally{thumb.recycle();}
+                        }else{
+                            int edge=Math.max(1000,Math.min(3200,job.optInt("ocrEdge",2400)));
+                            result=rasterPage(renderer,recognizer,page,edge,cancelled);
+                            double score=result.optDouble("confidence",-1);
+                            if(edge<3200&&(result.optString("text").trim().length()<60||score>0&&score<0.65)){
+                                JSONObject detailed=rasterPage(renderer,recognizer,page,3200,cancelled);
+                                if(detailed.optString("text").length()>result.optString("text").length())result=detailed;
+                            }
+                            if(direct!=null){result.put("embeddedText",direct.optString("text")).put("embeddedLines",direct.getJSONArray("lines")).put("formFields",direct.getJSONArray("formFields"));}
+                        }
+                        pages.put(result);
                         progress.update(job);
                     }
                 }

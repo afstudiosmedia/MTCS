@@ -79,7 +79,9 @@ final class SecureDocuments implements AutoCloseable {
         out.writeInt(encrypted.length);out.write(iv);out.write(encrypted);
     }
     void writeJson(String id, org.json.JSONObject value) throws IOException {
-        importStream(new ByteArrayInputStream(value.toString().getBytes(StandardCharsets.UTF_8)),id,()->false);
+        byte[] encoded=value.toString().getBytes(StandardCharsets.UTF_8);
+        if(encoded.length>8*1024*1024)throw new IOException("Recognition metadata exceeds 8 MiB. Split this document before continuing.");
+        importStream(new ByteArrayInputStream(encoded),id,()->false);
     }
     org.json.JSONObject readJson(String id) throws Exception {
         try(InputStream in=openStream(id)) {

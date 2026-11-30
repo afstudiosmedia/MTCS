@@ -1,15 +1,15 @@
-import { recognizedRows, importReviewedJob, fillMissingRecognizedFields } from './native-review.mjs';
+import { recognizedRows, importReviewedJob, fillMissingRecognizedFields, inferredReviewMode, combineSingleRows, restoreReviewedRows } from './native-review.mjs';
 import { reconcilePages } from './detainers.mjs';
 import { extractCaseFields } from './intake.mjs';
 
 export function createNativeIntake(host) {
   const {getData,change,send,modal,toast,esc,clientLabel,reviewText}=host;
-  let sequence=0,epoch=0,ready=false,unlocking=null,currentJob=null,rows=[],messages=[],cursor='',mailbox='',labels=[],processing=false,messagesContext=null,ocrEdge=1600;
+  let sequence=0,epoch=0,ready=false,unlocking=null,currentJob=null,rows=[],messages=[],cursor='',mailbox='',labels=[],processing=false,messagesContext=null,ocrEdge=2400;
   const pending=new Map();
   let externalCount=0,externalError='',externalImporting=false;
   const button=(label,action,id='')=>`<button type="button" class="button" data-native-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
   const input=(label,name,value='',type='text')=>`<div class="form-field"><label>${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}"></label></div>`;
-  const detail=()=>`<label>OCR detail <select id="native-detail">${[[1000,'Fast · clear scans'],[1600,'Standard'],[2200,'Detailed · small print']].map(([value,label])=>`<option value="${value}" ${value===ocrEdge?'selected':''}>${label}</option>`).join('')}</select></label>`;
+  const detail=()=>`<label>OCR detail <select id="native-detail">${[[1600,'Fast · clear scans'],[2400,'Standard'],[3200,'Detailed · small print']].map(([value,label])=>`<option value="${value}" ${value===ocrEdge?'selected':''}>${label}</option>`).join('')}</select></label>`;
   const clients=value=>`<label>Client / account <select id="native-client"><option value="">Choose the client…</option>${getData().clients.map(client=>`<option value="${esc(client.id)}" ${value===client.id?'selected':''}>${esc(clientLabel(client))}</option>`).join('')}</select></label>`;
   function rpc(operation,fields={}) {
     return new Promise((resolve,reject)=>{
@@ -79,12 +79,12 @@ export function createNativeIntake(host) {
   async function pick(camera=false){
     const result=await rpc(camera?'camera':'pick',{ocrEdge});await process(result);
   }
-  async function process(job){
+  async function process(job,rerun=false){
     if(processing)throw new Error('A document is already being processed. Pause it before starting another.');
     await change(data=>{if(!(data.pendingNativeJobs??=[]).some(item=>item.id===job.id))data.pendingNativeJobs.push({id:job.id,reviewed:false});});
     currentJob=job;processing=true;externalNotice();const ticket=epoch;
     modal('Recognizing document',`<p>${esc(job.filename)}</p><p id="native-progress" role="status">Preparing offline recognition…</p>${button('Pause processing','cancel')}<p>Completed pages remain encrypted if the app closes. Resume from Document Scanner.</p>`);
-    try{job=await rpc('process',{id:job.id});if(ticket!==epoch)return;processing=false;externalNotice();showReview(job);}
+    try{job=await rpc(rerun?'reprocess':'process',{id:job.id,ocrEdge:rerun?3200:ocrEdge});if(ticket!==epoch)return;processing=false;externalNotice();showReview(job);}
     catch(error){if(ticket!==epoch)return;processing=false;externalNotice();toast(error.message);await home();}
   }
   async function job(id){const item=await rpc('job',{id});
@@ -92,27 +92,59 @@ export function createNativeIntake(host) {
   }
   const fieldNames=[['Case number','caseNumber'],['Defendant / respondent','party'],['Service address','address'],['Court','court'],['County','county'],['State','state'],['Plaintiff','plaintiff'],['Document type','documentType'],['Assignment date','assignedOn'],['Court date','courtDate'],['Service deadline','deadline']];
   function showReview(job){
-    currentJob=job;rows=recognizedRows(job);
+    currentJob=job;rows=restoreReviewedRows(recognizedRows(job),job.reviewRows||[]);
+    const mode=job.reviewConfig?.mode==='batch'&&!Number(job.reviewConfig.expected)?inferredReviewMode(rows):job.reviewConfig?.mode||inferredReviewMode(rows);
+    if(mode==='single')rows=combineSingleRows(rows,!!job.reviewRows);
     const paired=reconcilePages(rows,0).packets.length;
     const prior=getData().nativeImports?.find(item=>item.id===job.id),reviewClient=prior?.clientId||job.clientId;
-    modal('Detainer Batch Review',`<p>${esc(job.filename)} · ${job.pages.length} pages. ${paired} case pairs recognized.</p><p class="notice warning">OCR may be wrong. Blank values remain unknown. Verify the client, dates, numbers, page sides, and all exceptions against the original.</p>
-      ${job.clientId&&!prior?`<p class="hint">Imported for ${esc(getData().clients.find(c=>c.id===job.clientId)?.name||'the selected client')}. To correct this pending association, choose the right client and explicitly approve below. Update the Gmail label association separately for future mail.</p><p><label><input id="native-reassign" type="checkbox"> I explicitly approve reassigning this unreviewed document to the selected client.</label></p>`:''}<form id="native-review"><div class="form-grid">${clients(reviewClient)}<label>Review mode<select id="native-mode"><option value="batch" ${job.pages.length>1?'selected':''}>Detainer batch</option><option value="single" ${job.pages.length===1?'selected':''}>Single assignment / update</option></select></label>${input('Expected cases (enter from assignment)','expected','', 'number')}${input('Batch name','batchName',job.filename)}</div>
-      <p class="hint">Names and service addresses are suggested from defendant / respondent sections. Verify them against the original. For single-assignment documents, edit the first page’s case fields; all original pages will be linked. For batches, each case needs exactly one front and one back with matching case numbers.</p>${button('Fill missing fields from OCR','fill-missing')}<p class="hint">Use this on previously scanned documents to try the improved recognition. Existing entries and corrections are kept.</p>
-      <div id="native-pair-summary"></div>${rows.map(row=>`<details class="attempt-item" ${rows.length===1?'open':''}><summary>Page ${row.page} · ${esc(row.caseNumber||'Number unknown')} · ${esc(row.side||'Side unknown')}${row.uncertain?' · Recognition uncertain':''}${row.conflicts?.length?' · Conflicting fields':''}</summary><div class="inline-actions">${button('Display original page','preview',String(row.page))}</div>${row.conflicts?.length?`<p class="notice warning">Conflicting values were left blank: ${esc(row.conflicts.join(', '))}</p>`:''}<div id="native-page-${row.page}"></div><div class="form-grid">${fieldNames.map(([label,name])=>input(label,`${row.page}-${name}`,row[name]||'',/date|deadline|assignedOn/i.test(name)?'date':'text')).join('')}<label>Side<select name="${row.page}-side"><option value="">Unknown / cover sheet</option><option value="front" ${row.side==='front'?'selected':''}>Front</option><option value="back" ${row.side==='back'?'selected':''}>Back</option></select></label></div><label><input type="checkbox" name="${row.page}-ignored"> Exclude this cover sheet, duplicate, or unrelated page</label><details><summary>Recognized text and confidence</summary><pre class="pdf-text">${esc(row.text)}</pre><p>Engine confidence: ${row.confidence>=0?Math.round(row.confidence*100)+'%':'unavailable'}; orientation ${row.rotation||0}°. Field accuracy is unverified.</p></details></details>`).join('')}
+    modal('Review scanned document',`<p>${esc(job.filename)} · ${job.pages.length} pages. ${paired} case pairs recognized.</p><p class="notice warning">OCR may be wrong. Blank values remain unknown. Verify the client, dates, numbers, page sides, and all exceptions against the original.</p>
+      ${job.clientId&&!prior?`<p class="hint">Imported for ${esc(getData().clients.find(c=>c.id===job.clientId)?.name||'the selected client')}. To correct this pending association, choose the right client and explicitly approve below. Update the Gmail label association separately for future mail.</p><p><label><input id="native-reassign" type="checkbox"> I explicitly approve reassigning this unreviewed document to the selected client.</label></p>`:''}<form id="native-review"><div class="form-grid">${clients(reviewClient)}<label>Review mode<select id="native-mode"><option value="batch" ${mode==='batch'?'selected':''}>Detainer batch</option><option value="single" ${mode==='single'?'selected':''}>Single assignment / update</option></select></label>${input('Expected cases (enter from assignment)','expected','', 'number')}${input('Batch name','batchName',job.filename)}</div>
+      <p class="hint">Names and service addresses are suggested from defendant / respondent sections. Verify them against the original. For a single assignment, the first included page combines unambiguous fields from all included pages. Verify those fields before saving. For batches, each case needs exactly one front and one back with matching case numbers.</p>${button('Fill missing fields from OCR','fill-missing')}${button('Re-scan original at higher detail','reprocess')}<p class="hint">Use this on previously scanned documents to try the improved recognition. Existing entries and corrections are kept.</p>
+      <div id="native-pair-summary"></div>${rows.map(row=>`<details class="attempt-item" ${mode==='single'&&row===rows.find(item=>!item.ignored)?'open':''}><summary>Page ${row.page} · ${esc(row.caseNumber||'Number unknown')} · ${esc(row.side||'Side unknown')}${row.uncertain?' · Recognition uncertain':''}${row.conflicts?.length?' · Conflicting fields':''}</summary><div class="inline-actions">${button('Display original page','preview',String(row.page))}</div>${row.conflicts?.length?`<p class="notice warning">Conflicting values were left blank: ${esc(row.conflicts.join(', '))}</p>`:''}<div id="native-page-${row.page}"></div><div class="form-grid">${fieldNames.map(([label,name])=>input(label,`${row.page}-${name}`,row[name]||'',/date|deadline|assignedOn/i.test(name)?'date':'text')+(row.evidence?.[name]?.page&&row.evidence[name].page!==row.page?`<small>Suggested from page ${row.evidence[name].page}</small>`:'')).join('')}<label>Side<select name="${row.page}-side"><option value="">Unknown / cover sheet</option><option value="front" ${row.side==='front'?'selected':''}>Front</option><option value="back" ${row.side==='back'?'selected':''}>Back</option></select></label></div><label><input type="checkbox" name="${row.page}-ignored" ${row.ignored?'checked':''}> Exclude this cover sheet, duplicate, or unrelated page</label><details><summary>Recognized text and confidence</summary><pre class="pdf-text native-recognized-text" data-page="${row.page}">${esc([row.embeddedText,row.text,...(row.formFields||[]).map(field=>field.label+': '+field.value)].filter(Boolean).join('\n'))}</pre><label>Use highlighted text in<select name="${row.page}-use-field">${fieldNames.map(([label,key])=>`<option value="${key}">${esc(label)}</option>`).join('')}</select></label>${button('Use highlighted text','use-text',String(row.page))}<p>Engine confidence: ${row.confidence>=0?Math.round(row.confidence*100)+'%':'unavailable'}; orientation ${row.rotation||0}°. Field accuracy is unverified.</p></details></details>`).join('')}
       <label>Update existing case (single mode only)<select id="native-update"><option value="">Create a new case</option>${getData().cases.map(item=>`<option value="${esc(item.id)}">${esc(item.caseNumber)} · ${esc(getData().clients.find(c=>c.id===item.clientId)?.name||'')}</option>`).join('')}</select></label><p><label><input id="native-verified" type="checkbox"> I checked the client and recognized fields against the original.</label></p><div class="inline-actions">${button('Recheck page matches','reconcile')}${button('Approve selected validated cases','approve')}${button('Approve validated batch','approve-all')}${button('Save corrections for later','save-review')}</div></form>`);
     if(job.reviewConfig){document.getElementById('native-client').value=prior?.clientId||job.reviewConfig.clientId||job.clientId||'';document.getElementById('native-mode').value=job.reviewConfig.mode||'batch';document.querySelector('[name="expected"]').value=job.reviewConfig.expected||'';document.querySelector('[name="batchName"]').value=job.reviewConfig.name||job.filename;}
-    if(job.reviewRows) {rows=job.reviewRows;const form=document.getElementById('native-review');for(const row of rows){for(const [,name]of fieldNames)form.elements[`${row.page}-${name}`].value=row[name]||'';form.elements[`${row.page}-side`].value=row.side||'';form.elements[`${row.page}-ignored`].checked=!!row.ignored;}}
     reconcile();
   }
-  function readRows(){const form=document.getElementById('native-review');if(!form)return rows;return rows.map(row=>({...row,...Object.fromEntries(fieldNames.map(([,key])=>[key,form.elements[`${row.page}-${key}`].value.trim()])),side:form.elements[`${row.page}-side`].value,ignored:form.elements[`${row.page}-ignored`].checked}));}
+  function readRows(){
+    const form=document.getElementById('native-review');if(!form)return rows;
+    return rows.map(row=>{
+      const values=Object.fromEntries(fieldNames.map(([,key])=>[key,form.elements[`${row.page}-${key}`].value.trim()])),edited=new Set(row.editedFields||[]);
+      for(const [key,value]of Object.entries(values))if(value!==String(row[key]||'').trim())edited.add(key);
+      return {...row,...values,editedFields:[...edited],conflicts:(row.conflicts||[]).filter(key=>!edited.has(key)),side:form.elements[`${row.page}-side`].value,ignored:form.elements[`${row.page}-ignored`].checked};
+    });
+  }
+  function writeRows(){const form=document.getElementById('native-review');for(const row of rows)for(const [,key]of fieldNames)form.elements[`${row.page}-${key}`].value=row[key]||'';}
+  async function reprocess(){
+    if(processing)throw new Error('Pause the current scan first.');
+    rows=readRows();const reviewConfig={mode:document.getElementById('native-mode').value,clientId:document.getElementById('native-client').value,expected:Number(document.querySelector('[name="expected"]').value),name:document.querySelector('[name="batchName"]').value};
+    const saved=await rpc('save-job',{id:currentJob.id,state:'ready',reviewRows:rows,reviewConfig});await process(saved,true);
+  }
+  function useText(page){
+    const selection=window.getSelection(),pre=selection?.anchorNode?.parentElement?.closest('.native-recognized-text'),end=selection?.focusNode?.parentElement?.closest('.native-recognized-text');
+    if(!selection||pre!==end||pre?.dataset.page!==String(page))throw new Error('Highlight the needed value in this page’s recognized text first.');
+    const form=document.getElementById('native-review'),key=form.elements[`${page}-use-field`].value,label=fieldNames.find(([,name])=>name===key)?.[0];let value=selection.toString().trim();
+    if(!value)throw new Error('Highlight a value first.');
+    if(/date|deadline|assignedOn/i.test(key)){value=extractCaseFields(label+': '+value).suggested[key]||'';if(!value)throw new Error('Select a complete date, such as 12/31/2026.');}
+    else if(key==='address')value=value.replace(/\s*\n\s*/g,', ');
+    if(value.length>(key==='address'?400:200))throw new Error('Select only the needed field value.');
+    const targetPage=document.getElementById('native-mode').value==='single'?(rows.find(row=>!row.ignored)?.page||page):page;
+    form.elements[`${targetPage}-${key}`].value=value;rows=readRows();rows.find(row=>row.page===Number(targetPage)).evidence[key]={page:Number(page),method:'Selected recognized text',text:value};selection.removeAllRanges();reconcile();toast('Highlighted text placed in '+label+'. Verify before approval.');
+  }
   function fillMissing(){
-    const before=readRows();rows=fillMissingRecognizedFields(before,currentJob,fieldNames.map(([,key])=>key));
+    const before=readRows();rows=fillMissingRecognizedFields(before,currentJob,fieldNames.map(([,key])=>key),document.getElementById('native-mode').value);
     const form=document.getElementById('native-review');let count=0;
     for(const row of rows)for(const [,key]of fieldNames){const input=form.elements[`${row.page}-${key}`];if(input.value!==row[key]&&row[key]){input.value=row[key];count++;}}
     reconcile();toast(count?`${count} missing field${count===1?'':'s'} filled. Verify against the original.`:'No additional fields could be identified. Check the original and enter missing values.');
   }
   function reconcile(){
     rows=readRows();const expected=Number(document.querySelector('[name="expected"]')?.value)||0;
+    const single=document.getElementById('native-mode').value==='single';
+    for(const name of ['expected','batchName'])document.querySelector(`[name="${name}"]`)?.closest('.form-field')?.classList.toggle('hidden',single);
+    document.querySelector('[data-native-action="approve-all"]')?.classList.toggle('hidden',single);
+    const approve=document.querySelector('[data-native-action="approve"]');if(approve)approve.textContent=single?'Save reviewed assignment':'Approve selected validated cases';
+    if(single){const first=rows.find(row=>!row.ignored),required=[['caseNumber','case number'],['party','defendant / respondent'],['address','service address'],['court','court']],missing=required.filter(([key])=>!first?.[key]).map(([,label])=>label);
+      document.getElementById('native-pair-summary').innerHTML=`<h3>Single assignment · ${rows.filter(row=>!row.ignored).length} included page(s)</h3><p>Review the combined fields on the first included page. Suggestions identify their source page when it differs.</p>${missing.length?`<p class="notice warning">Missing: ${esc(missing.join(', '))}. Try re-scanning the original, or use highlighted recognized text.</p>`:'<p class="notice good">Core fields have suggestions. Verify each value against the original.</p>'}`;return;
+    }
     const {packets,issues}=reconcilePages(rows,expected),imported=new Set(getData().nativeImports?.find(item=>item.id===currentJob.id)?.caseNumbers||[]);
     document.getElementById('native-pair-summary').innerHTML=`<h3>${packets.length} matched pairs</h3>${packets.map(packet=>`<p><label><input type="checkbox" name="native-selected" value="${esc(packet.caseNumber)}" ${imported.has(packet.caseNumber)?'disabled':'checked'}> ${esc(packet.caseNumber)} · pages ${packet.pages.join(' / ')}${imported.has(packet.caseNumber)?' · already imported':''}</label></p>`).join('')}<h3>Exceptions</h3>${issues.length?issues.map(issue=>`<p class="notice warning">${esc(issue.kind)}${issue.caseNumber?' · '+esc(issue.caseNumber):''}${issue.field?' · '+esc(issue.field):''}${issue.pages?' · pages '+issue.pages.join(', '):''}${issue.expected!==undefined?' · expected '+issue.expected+', found '+issue.found:''}</p>`).join(''):'<p class="notice good">Counts and page pairing reconciled.</p>'}`;
   }
@@ -124,9 +156,10 @@ export function createNativeIntake(host) {
     let result;const success=await change(data=>{result=importReviewedJob(data,currentJob,{clientId,rows,expected,selected,mode,clientOverrideVerified:!!document.getElementById('native-reassign')?.checked,updateId:document.getElementById('native-update').value,name:document.querySelector('[name="batchName"]').value,approveAll:all},new Date().toISOString());});
     if(!success)return;
     const imported=getData().nativeImports.find(item=>item.id===currentJob.id)?.caseNumbers.length||0;
-    await rpc('save-job',{id:currentJob.id,state:mode==='single'||imported>=expected?'reviewed':'partial',clientId,reviewRows:rows,reviewConfig:{clientId,expected,mode}});await home();toast(`${result.created} reviewed case${result.created===1?'':'s'} saved.`);
+    const updating=!!document.getElementById('native-update').value;
+    await rpc('save-job',{id:currentJob.id,state:mode==='single'||imported>=expected?'reviewed':'partial',clientId,reviewRows:rows,reviewConfig:{clientId,expected,mode}});await home();toast(`${result.created} reviewed case${result.created===1?'':'s'} ${updating?'updated':'saved'}.`);
   }
-  async function preview(page){const image=await rpc('preview',{documentId:currentJob.documentId,page:Number(page)}),target=document.getElementById('native-page-'+page);if(target)target.innerHTML=`<img alt="Original page ${page}" style="width:100%;height:auto" src="data:image/jpeg;base64,${image.image}">`;}
+  async function preview(page){const image=await rpc('preview',{documentId:currentJob.documentId,page:Number(page)}),target=document.getElementById('native-page-'+page);if(target){target.closest('details').open=true;target.innerHTML=`<img alt="Original page ${page}" style="width:100%;height:auto" src="data:image/jpeg;base64,${image.image}">`;}}
   async function gmail(){
     if(processing){processingView();return;}
     await unlock();const accounts=getData().gmailAccounts||[];
@@ -159,7 +192,8 @@ export function createNativeIntake(host) {
   async function disconnect(email,revoke){await rpc('disconnect',{email,revoke});await change(data=>{data.gmailAccounts=(data.gmailAccounts||[]).filter(a=>a.email!==email);});await gmail();}
   async function packet(document){await unlock();modal('Original document pages',`<p>${esc(document.filename)}</p><div class="inline-actions">${document.pages.length<=10?button('Print / save packet PDF','packet-print'):''}</div>${document.pages.map(page=>`<details class="attempt-item"><summary>Original page ${page}</summary>${button('Display original page','preview',String(page))}<div id="native-page-${page}"></div></details>`).join('')}`);currentJob={documentId:document.documentId};currentJob.packet=document;}
   document.addEventListener('change',event=>{
-    if(event.target.id==='native-detail')ocrEdge=Number(event.target.value)||1600;
+    if(event.target.id==='native-detail')ocrEdge=Number(event.target.value)||2400;
+    if(event.target.id==='native-mode'){rows=readRows();if(event.target.value==='single'){rows=combineSingleRows(rows,true);writeRows();}reconcile();}
     if(['native-client','native-label'].includes(event.target.id)&&document.getElementById('native-account')){
       messages=[];cursor='';messagesContext=null;const target=document.getElementById('native-messages');if(target)target.textContent='Selection changed. Check assignments to load this client and label.';
     }
@@ -167,7 +201,7 @@ export function createNativeIntake(host) {
   document.addEventListener('click',event=>{
     const target=event.target.closest('[data-native-action]');if(!target||!getData())return;
     event.preventDefault();const action=target.dataset.nativeAction,id=target.dataset.id;
-    const actions={home,gmail,connect,'external-import':importExternal,'external-clear':clearExternal,pick:()=>pick(false),camera:()=>pick(true),job:()=>job(id),cancel:()=>rpc('cancel'),preview:()=>preview(id),reconcile,'fill-missing':fillMissing,
+    const actions={home,gmail,connect,'external-import':importExternal,'external-clear':clearExternal,pick:()=>pick(false),camera:()=>pick(true),job:()=>job(id),cancel:()=>rpc('cancel'),preview:()=>preview(id),reconcile,'fill-missing':fillMissing,reprocess,'use-text':()=>useText(id),
       approve:()=>approve(false),'approve-all':()=>approve(true),'save-review':async()=>{rows=readRows();await rpc('save-job',{id:currentJob.id,state:'ready',reviewRows:rows,reviewConfig:{clientId:document.getElementById('native-client').value,mode:document.getElementById('native-mode').value,expected:Number(document.querySelector('[name="expected"]').value),name:document.querySelector('[name="batchName"]').value}});toast('Review corrections saved.');},
       account:()=>accountPage(id),'save-account':saveAccount,sync:()=>sync(false),more:()=>sync(true),download:()=>download(id),disconnect:()=>disconnect(id,false),revoke:()=>disconnect(id,true),
       'email-fields':()=>{const message=messages.find(item=>item.id===id);reviewText(message.text,{mailbox,messageId:id,clientId:getData().gmailAccounts.find(a=>a.email===mailbox)?.clientId});},

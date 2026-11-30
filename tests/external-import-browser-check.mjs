@@ -35,13 +35,13 @@ try{
        return job;
       });result={jobs,remaining:0,importError:''};break;
      }
-     case'intake-process':{
+     case'intake-process':case'intake-reprocess':{
       result=state.jobs.find(job=>job.id===request.id);
-      result.pages=[{page:1,text:'Case: 26-SHARED-001\nSummons\nRespondent\nJordan Example\n123 Fictional Lane\nDemo Town, TN 11111',fingerprint:'fictional-page',confidence:.98,uncertain:false}];result.state='ready';result.total=1;break;
+      result.pages=[{page:1,text:'Court: Example Sessions Court\nCounty: Fictional',fingerprint:'fictional-cover',confidence:.98,uncertain:false},{page:2,text:'Case: 26-SHARED-001\nSummons\nRespondent\nJordan Example',fingerprint:'fictional-name',confidence:.98,uncertain:false},{page:3,text:'Service Address: 123 Fictional Lane\nDemo Town, TN 11111'+(request.operation==='intake-reprocess'?'\nCourt Date: 12/31/2026':''),fingerprint:'fictional-address',confidence:.98,uncertain:false}];result.state='ready';result.total=3;break;
      }
      case'intake-jobs':result={jobs:state.jobs};break;
      case'intake-job':result=state.jobs.find(job=>job.id===request.id);break;
-     case'intake-save-job':Object.assign(state.jobs.find(job=>job.id===request.id),{state:request.state,reviewRows:request.reviewRows,reviewConfig:request.reviewConfig});break;
+     case'intake-save-job':result=state.jobs.find(job=>job.id===request.id);Object.assign(result,{state:request.state,reviewRows:request.reviewRows,reviewConfig:request.reviewConfig});break;
     }
     reply('intake-rpc',JSON.stringify({ticket:request.ticket,result,error:''}));
    };
@@ -56,14 +56,33 @@ try{
  await page.locator('#externalImportNotice').waitFor({state:'visible'});
  await page.locator('#nav [data-view="settings"]').click();await page.getByRole('button',{name:'Add fictional example records'}).click();await page.getByText('Fictional examples added').waitFor();
  await page.locator('#nav [data-view="cases"]').click();const initial=await page.locator('.case-row').count();
- await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Detainer Batch Review'}).waitFor();
+ await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Review scanned document'}).waitFor();
  assert.equal(await page.locator('[name="1-party"]').inputValue(),'Jordan Example');assert.equal(await page.locator('[name="1-address"]').inputValue(),'123 Fictional Lane, Demo Town, TN 11111');
+ assert.equal(await page.locator('#native-mode').inputValue(),'single');
+ assert.equal(await page.locator('[name="1-caseNumber"]').inputValue(),'26-SHARED-001');
+ await page.locator('[name="1-party"]').fill('');
+ await page.locator('#native-page-2').evaluate(node=>{node.closest('details').open=true;});
+ await page.locator('.native-recognized-text[data-page="2"]').evaluate(node=>{node.closest('details').open=true;});
+ await page.locator('[name="2-use-field"]').selectOption('party');
+ await page.locator('.native-recognized-text[data-page="2"]').evaluate(node=>{const text=node.firstChild,index=text.textContent.indexOf('Jordan Example'),range=document.createRange();range.setStart(text,index);range.setEnd(text,index+'Jordan Example'.length);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);});
+ await page.locator('[data-native-action="use-text"][data-id="2"]').click();
+ assert.equal(await page.locator('[name="1-party"]').inputValue(),'Jordan Example');
+ await page.locator('[name="1-party"]').fill('Corrected Fictional Name');
+ await page.getByRole('button',{name:'Re-scan original at higher detail'}).click();
+ await page.waitForFunction(()=>window.nativeTest.requests.some(request=>request.operation==='intake-reprocess'));
+ await page.getByRole('heading',{name:'Review scanned document'}).waitFor();
+ assert.equal(await page.locator('[name="1-party"]').inputValue(),'Corrected Fictional Name');
+ assert.equal(await page.locator('[name="1-courtDate"]').inputValue(),'2026-12-31');
  assert.equal(await page.locator('.case-row').count(),initial,'A case must not be created before approval.');
- await page.locator('#native-client').selectOption({index:1});await page.locator('#native-verified').check();await page.getByRole('button',{name:'Approve selected validated cases'}).click();await page.getByText('1 reviewed case saved.').waitFor();
+ await page.locator('#native-client').selectOption({index:1});await page.locator('#native-verified').check();await page.getByRole('button',{name:'Save reviewed assignment'}).click();await page.getByText('1 reviewed case saved.').waitFor();
  await page.locator('#closeDialog').click();await page.getByRole('searchbox').fill('26-SHARED-001');assert.equal(await page.locator('.case-row').count(),1);
  // Warm delivery of the same attachment opens the existing review, with no new OCR or case.
- await page.evaluate(()=>window.nativeTest.share('one'));await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Detainer Batch Review'}).waitFor();
+ await page.evaluate(()=>window.nativeTest.share('one'));await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Review scanned document'}).waitFor();
  assert.equal(await page.evaluate(()=>window.nativeTest.jobs.length),1);assert.equal(await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-process').length),1);
+ assert.equal(await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-reprocess').length),1);
+ const update=await page.locator('#native-update option').filter({hasText:'26-SHARED-001'}).getAttribute('value');
+ await page.locator('#native-update').selectOption(update);await page.locator('[name="1-address"]').fill('456 Corrected Road');
+ await page.locator('#native-verified').check();await page.getByRole('button',{name:'Save reviewed assignment'}).click();await page.getByText('1 reviewed case updated.').waitFor();
  await page.locator('#closeDialog').click();assert.equal(await page.locator('.case-row').count(),1);
  // An incoming share must not replace a user's unsaved form.
  await page.locator('#newCaseTop').click();await page.locator('#fld-party').fill('Unsaved fictional correction');

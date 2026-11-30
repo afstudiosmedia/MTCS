@@ -1,12 +1,12 @@
 # MTCS Process Service Management
 
-Android-first, offline-first assignment, client, detainer, attempt, reporting, affidavit, and encrypted document management. Version 0.1.6-alpha supports opening and sharing PDF/image documents directly into MTCS. It retains the improved defendant/respondent and address extraction from 0.1.5, including filling missing fields on saved scans without overwriting corrections.
+Android-first, offline-first assignment, client, detainer, attempt, reporting, affidavit, and encrypted document management. Version 0.1.7-alpha preserves recognized text positions, reads embedded PDF text/form values on supported Android versions, and combines reviewed fields across pages for a single assignment. Previously imported documents can re-scan their encrypted original while preserving saved corrections.
 
 Android Gmail intake uses native Google authorization with `gmail.readonly`. Scanned PDF/image recognition uses bundled on-device ML Kit. Originals and page checkpoints stay encrypted on the device. Imported assignments require owner review before case creation. Android does not need a desktop OAuth client, Windows companion, OCR server, or paid cloud service.
 
 Version 0.1.6-alpha adds Android **Open with → MTCS** and **Share → MTCS** for PDF/JPEG/PNG attachments, including multiple shared files. Unlock the vault, then choose **Import shared documents** to copy originals into encrypted storage and open the existing OCR/review workflow. [Build and validation details](docs/VERIFICATION_0.1.6.md).
 
-See [Android Gmail/OCR setup, workflows, limits, signing, and validation](docs/ANDROID_GMAIL_OCR.md). Validation status is in [the current verification report](docs/VERIFICATION_0.1.6.md); native OCR/Gmail limitations from [0.1.4](docs/VERIFICATION_0.1.4.md) still apply.
+See [Android Gmail/OCR setup, workflows, limits, signing, and validation](docs/ANDROID_GMAIL_OCR.md). Validation status is in [the current verification report](docs/VERIFICATION_0.1.7.md). The owner's failing form has not been supplied; actual Android engine runtime for this change remains unverified after the local emulator failed to boot.
 
 ## Development
 

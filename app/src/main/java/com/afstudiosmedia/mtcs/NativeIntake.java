@@ -186,7 +186,7 @@ final class NativeIntake implements AutoCloseable {
                 &&source.optString("attachmentId").equals(prior.optString("attachmentId"))&&source.optString("partId").equals(prior.optString("partId"))){store.delete(id);throw new IOException("This Gmail attachment has already been imported.");}
         }
         JSONObject job=new JSONObject().put("id","job-"+UUID.randomUUID()).put("documentId",id).put("filename",name).put("sha256",sha)
-            .put("pages",new JSONArray()).put("ocrEdge",Math.max(1000,Math.min(2200,source.optInt("ocrEdge",1600)))).put("total",0).put("state","pending").put("createdAt",System.currentTimeMillis());
+            .put("pages",new JSONArray()).put("ocrEdge",Math.max(1000,Math.min(3200,source.optInt("ocrEdge",2400)))).put("total",0).put("state","pending").put("createdAt",System.currentTimeMillis());
         for(String field:new String[]{"email","messageId","attachmentId","partId","clientId","batchId","importSource"})job.put(field,source.optString(field));
         store.writeJson(job.getString("id"),job);return job;
     }
@@ -210,7 +210,7 @@ final class NativeIntake implements AutoCloseable {
             if(cancelled||epoch!=generation)throw new IOException("Import paused because the vault was locked. Unlock MTCS and retry the shared document.");
             if(filename==null||filename.trim().isEmpty())filename="Shared document."+format;
             filename=filename.replaceAll("[\\r\\n\\x00]"," ").trim();if(filename.length()>200)filename=filename.substring(0,200);
-            JSONObject source=new JSONObject().put("reuseExisting",true).put("ocrEdge",request.optInt("ocrEdge",1600)).put("importSource","android-open-or-share");
+            JSONObject source=new JSONObject().put("reuseExisting",true).put("ocrEdge",request.optInt("ocrEdge",2400)).put("importSource","android-open-or-share");
             return createJob(store,id,filename,sha,source);
         }catch(Exception failure){
             try{store.delete(id);}catch(IOException ignored){}
@@ -277,8 +277,9 @@ final class NativeIntake implements AutoCloseable {
                         summary.put("completed",job.getJSONArray("pages").length());rows.put(summary);
                     }value.put("jobs",rows);}
                     case "intake-job" -> value=store.readJson(request.getString("id"));
-                    case "intake-process" -> {
+                    case "intake-process", "intake-reprocess" -> {
                         cancelled=false;JSONObject job=store.readJson(request.getString("id"));job.put("state","processing").remove("error");
+                        if(op.equals("intake-reprocess")){job.put("pages",new JSONArray()).put("ocrEdge",Math.max(1600,Math.min(3200,request.optInt("ocrEdge",3200))));store.writeJson(job.getString("id"),job);}
                         try{
                             OfflineOcr.process(store,job,()->cancelled||epoch!=generation,updated->{
                                 store.writeJson(updated.getString("id"),updated);

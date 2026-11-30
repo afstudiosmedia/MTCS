@@ -2,7 +2,7 @@ import { daysUntil } from './model.mjs';
 import { extractPartyFields } from './party-fields.mjs';
 
 const LABELS = {
-  caseNumber: 'case(?:[ \\t]+(?:number|no\\.?|#))?|docket(?:[ \\t]+(?:number|no\\.?|#))?',
+  caseNumber: '(?:case|docket|file|civil[ \\t]+action)(?:[ \\t]+(?:number|no\\.?|#))?',
   assignedOn: 'assignment[ \\t]+date|assigned[ \\t]+on|date[ \\t]+assigned',
   deadline: 'service[ \\t]+deadline|serve[ \\t]+by|service[ \\t]+due|deadline',
   documentType: 'document[ \\t]+type|documents',
@@ -44,10 +44,25 @@ export function extractCaseFields(raw) {
     const lines=text.slice(label.index+label[0].length,next).trimStart().split('\n');
     let value=lines[0]?.trim().slice(0,400)||'';
     if (/^[_ .—-]+$/.test(value)) value='';
+    if(key==='caseNumber')value=value.replace(/\s+page\s+\d+\b.*$/i,'');
     if (key==='caseNumber' && !/^[\p{L}\d][\p{L}\d./ -]{2,79}$/u.test(value)) value='';
     if (['courtDate','assignedOn','deadline'].includes(key)) value=dateValue(value);
     if (key==='address' && /^\s*[\p{L} .'-]+,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\s*$/u.test(lines[1]||'')) value+=', '+lines[1].trim();
     if (key && !['party','address'].includes(key)) add(key,value.trim());
+  }
+  const textLines=text.split('\n').map(line=>line.trim()).filter(Boolean);
+  // Form labels often have no colon, or the value is printed on the next line.
+  for(let i=0;i<textLines.length;i++){
+    if(textLines[i].includes(':'))continue; // Already bounded by the explicit-field parser above.
+    const options=Object.entries(LABELS).map(([key,source])=>({key,match:textLines[i].match(new RegExp('^('+source+')(?:[ \\t]*[:#=][ \\t]*|[ \\t]+|$)(.*)$','i'))})).filter(item=>item.match).sort((a,b)=>b.match[1].length-a.match[1].length);
+    const selected=options[0];if(!selected)continue;const {key,match}=selected;
+    if(['party','address','receivedFor'].includes(key))continue;
+    let value=match[2].trim()||textLines[i+1]||'';
+    if(!value||/^[_ .—-]+$/.test(value)||byLabel.some(([,pattern])=>pattern.test(value.replace(/:$/,''))))continue;
+    if(key==='caseNumber')value=value.match(/^[\p{L}\d][\p{L}\d./-]{2,79}\b/u)?.[0]||'';
+    if(['state','county'].includes(key))value=value.replace(/^of\s+/i,'');
+    if(['courtDate','assignedOn','deadline'].includes(key))value=dateValue(value);
+    if(value)add(key,value.slice(0,400));
   }
   for (const line of text.split('\n')) {
     const state=line.match(/^\s*STATE OF ([\p{L} ]{3,30})\s*$/iu);
@@ -59,6 +74,8 @@ export function extractCaseFields(raw) {
       add('court',court[1].trim());
       if(court[2] && !candidates.has('county')) add('county',court[2].trim());
     }
+    const caption=line.match(/^\s*IN THE ([\p{L} .'-]+?\bCOURT)\s+(?:OF|FOR|IN)\s+(?:THE\s+)?([\p{L} .'-]+?)\s+COUNTY(?:,\s*([\p{L} ]+))?\s*$/iu);
+    if(caption){if(!candidates.has('court'))add('court',caption[1].trim());if(!candidates.has('county'))add('county',caption[2].trim());if(caption[3]&&!candidates.has('state'))add('state',caption[3].trim());}
   }
   const suggested={}, conflicts=[];
   for (const [key,values] of candidates) {

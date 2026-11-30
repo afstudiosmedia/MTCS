@@ -3,16 +3,18 @@
 const ROLE = String.raw`(?:defendant|respondent|recipient)(?:\s*\(s\)|s)?`;
 const ROLES = `${ROLE}(?:\s*[/&]\s*${ROLE})?`;
 const NAME_LABEL = `(?:name\\s+of\\s+(?:the\\s+)?${ROLES}|${ROLES}(?:['’]s)?(?:\\s+(?:full\\s+)?name)?)`;
-const COMBINED_LABEL = `(?:name\\s*(?:and|&)\\s*address\\s+of\\s+(?:the\\s+)?${ROLES}|${ROLES}(?:['’]s)?\\s+(?:\\(?name\\s*(?:and|&|/)\\s*address\\)?|information|details)|${ROLES}\\s*[/,]\\s*address)`;
+const COMBINED_LABEL = `(?:name\\s*(?:and|&|/)\\s*address\\s+of\\s+(?:the\\s+)?${ROLES}|${ROLES}(?:['’]s)?\\s+(?:\\(?name\\s*(?:and|&|/)\\s*address\\)?|information|details)|${ROLES}\\s*[/,]\\s*address)`;
 const ADDRESS_LABEL = `(?:(?:service|physical|residential|last\\s+known)\\s+address|address\\s+for\\s+service|${ROLES}(?:['’]s)?\\s+(?:(?:service|mailing|physical|residential)\\s+)?address|address\\s+of\\s+(?:the\\s+)?${ROLES})`;
 const OTHER_ROLE = /\b(?:plaintiff|petitioner|attorney|counsel|clerk|sheriff|process server)\b/i;
 const BOUNDARY = /^(?:plaintiff|petitioner|attorney|counsel|clerk|sheriff|process server|court\b|in the\b|case\b|docket\b|county\b|state of\b|hearing\b|return of\b|certificate\b|signature\b|telephone\b|phone\b|email\b|date\b|you are\b|to the\b|notice\b|summons\b|detainer\b|page\b)/i;
-const CITY = /^[\p{L}][\p{L} .'-]*(?:,?\s+(?:[A-Z]{2}|Tennessee|Kentucky|Alabama|Georgia|Mississippi|Arkansas|Virginia|North Carolina|Missouri|Oklahoma)\s+\d{5}(?:-\d{4})?|,\s*[A-Z]{2})$/iu;
+const STATES='Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|Puerto Rico';
+const CITY = new RegExp(String.raw`^[\p{L}][\p{L} .’'-]*(?:,?\s+(?:[A-Z]{2}|${STATES})\s+\d{5}(?:-\d{4})?|,\s*(?:[A-Z]{2}|${STATES}))$`,'iu');
 const UNIT = /^(?:apt\.?|apartment|unit|suite|ste\.?|building|bldg\.?|floor|fl\.?|lot|#)\s*[-\w]+(?:\s+[-\w]+){0,3}$/i;
 const STREET = /^(?:\d+[A-Z]?(?:[-/]\d+)?\s+\S|P\.?\s*O\.?\s+Box\s+\w|Post Office Box\s+\w|(?:RR|Rural Route|HC)\s+\w)/i;
 const EMPTY = /^[_ .—–-]*$/;
 const clean = value => String(value||'').replace(/^[\s:：=|]+|[\s|]+$/g,'').replace(/\s+/g,' ').trim();
 const key = value => clean(value).toLowerCase().replace(/[.,]/g,'');
+export function isAddressContinuation(value){return UNIT.test(value)||CITY.test(value)||/^\d{5}(?:-\d{4})?$/.test(value)||/^(?:city|state|zip(?: code)?|postal code)\s*[:：]/i.test(value);}
 
 function heading(line, source) {
   const match=line.match(new RegExp(`^(?:${source})(?:\\s*[:：=]\\s*|\\s+[-–—]\\s+|\\s*$)(.*)$`,'i'));
@@ -34,11 +36,21 @@ function readAddress(lines, start, initial='') {
   if (!first) {first=clean(lines[next]);next++;}
   if (!STREET.test(first) || first.length>400 || EMPTY.test(first)) return '';
   const parts=[first];
-  for(let count=0;count<3 && next<lines.length;count++,next++) {
+  let city='',state='',zip='';
+  for(let count=0;count<6 && next<lines.length;count++,next++) {
     const value=clean(lines[next]);
+    const component=value.match(/^(city|state|zip(?: code)?|postal code)\s*[:：=]\s*(.+)$/i);
+    if(component){
+      if(/^city$/i.test(component[1])&&/^[\p{L} .'-]{2,80}$/u.test(component[2]))city=component[2];
+      else if(/^state$/i.test(component[1])&&/^[\p{L} ]{2,30}$/u.test(component[2]))state=component[2];
+      else if(/^(zip|postal)/i.test(component[1])&&/^\d{5}(?:-\d{4})?$/.test(component[2]))zip=component[2];
+      else break;
+      continue;
+    }
     if (UNIT.test(value) || CITY.test(value) || (/^\d{5}(?:-\d{4})?$/.test(value) && CITY.test(parts.at(-1)))) parts.push(value);
     else break;
   }
+  if(city||state||zip)parts.push([city,state,zip].filter(Boolean).join(' '));
   return parts.join(', ').slice(0,400);
 }
 function combined(value) {
@@ -89,6 +101,7 @@ export function extractPartyFields(raw) {
     if(value!==null){add('address',readAddress(lines,i+1,value));expectName=false;continue;}
     const suffix=line.match(new RegExp(`^(.+?),?\\s+\\(?(?:${ROLES})\\)?[.,:]?$`,'i'));
     if(suffix && name(suffix[1])){add('party',name(suffix[1]));active=true;expectName=false;continue;}
+    if(/^(?:phone|telephone|email)\b/i.test(line))continue;
     if(BOUNDARY.test(line) || OTHER_ROLE.test(line) || /^(?:v\.?|vs\.?|versus)$/i.test(line)) {active=false;expectName=false;continue;}
     if(active && expectName){const found=name(line);if(found){add('party',found);expectName=false;continue;}}
     if(active && STREET.test(line))add('address',readAddress(lines,i+1,line));

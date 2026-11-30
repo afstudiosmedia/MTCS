@@ -1,0 +1,42 @@
+package com.afstudiosmedia.mtcs;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.json.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import static org.junit.Assert.*;
+
+@RunWith(AndroidJUnit4.class)
+public class LayoutOcrTest {
+    private JSONObject scan(String fixture)throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();byte[] key=new byte[32];new java.security.SecureRandom().nextBytes(key);
+        SecureDocuments store=new SecureDocuments(context,key);String id="doc-"+UUID.randomUUID();
+        try{
+            try(InputStream input=InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("layout-"+fixture+".pdf")){store.importStream(input,id,()->false);}
+            JSONObject job=new JSONObject().put("id","job-"+UUID.randomUUID()).put("documentId",id).put("ocrEdge",2400).put("pages",new JSONArray());
+            OfflineOcr.process(store,job,()->false,updated->store.writeJson(updated.getString("id"),updated));
+            assertEquals("ready",job.getString("state"));assertEquals(1,job.getJSONArray("pages").length());
+            JSONObject page=job.getJSONArray("pages").getJSONObject(0);assertTrue(page.getJSONArray("lines").length()>0);
+            boolean network=context.getSystemService(ConnectivityManager.class).getActiveNetwork()!=null;page.put("testNetworkAvailable",network);assertFalse("Disable networks before this test",network);
+            try(OutputStream output=new FileOutputStream(new File(context.getCacheDir(),"layout-"+fixture+"-result.json"))){output.write(page.toString().getBytes(StandardCharsets.UTF_8));}
+            return page;
+        }finally{SecureArchive.delete(store.directory());store.close();java.util.Arrays.fill(key,(byte)0);}
+    }
+    @Test public void rasterRecognitionPreservesRealWordPositionsOffline()throws Exception {
+        JSONObject page=scan("raster");assertEquals("ocr",page.getString("engine"));assertTrue(page.getString("text").contains("Jordan"));assertTrue(page.getString("text").contains("123"));
+        boolean words=false;for(int i=0;i<page.getJSONArray("lines").length();i++)if(page.getJSONArray("lines").getJSONObject(i).optJSONArray("words")!=null&&page.getJSONArray("lines").getJSONObject(i).getJSONArray("words").length()>0)words=true;
+        assertTrue(words);
+    }
+    @Test public void digitalPdfUsesEmbeddedTextRatherThanRephotographingIt()throws Exception {
+        JSONObject page=scan("vector");assertEquals("pdf-text",page.getString("engine"));assertTrue(page.getString("text").contains("Jordan Example"));
+    }
+    @Test public void filledPdfReadsActualWidgetLabelsAndValues()throws Exception {
+        JSONObject page=scan("form");assertEquals("pdf-text",page.getString("engine"));assertTrue(page.getJSONArray("formFields").length()>=3);
+    }
+}

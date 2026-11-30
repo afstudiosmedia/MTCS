@@ -39,6 +39,11 @@ try{
       result=state.jobs.find(job=>job.id===request.id);
       result.pages=[{page:1,text:'Court: Example Sessions Court\nCounty: Fictional',fingerprint:'fictional-cover',confidence:.98,uncertain:false},{page:2,text:'Case: 26-SHARED-001\nSummons\nRespondent\nJordan Example',fingerprint:'fictional-name',confidence:.98,uncertain:false},{page:3,text:'Service Address: 123 Fictional Lane\nDemo Town, TN 11111'+(request.operation==='intake-reprocess'?'\nCourt Date: 12/31/2026':''),fingerprint:'fictional-address',confidence:.98,uncertain:false}];result.state='ready';result.total=3;break;
      }
+     case'intake-address-suggest':{
+      if(!state.unlocked)throw Error('Address query while locked.');
+      if(request.query.startsWith('Slow'))await new Promise(resolve=>setTimeout(resolve,1000));
+      result={status:'available',suggestions:[request.query.startsWith('Slow')?'999 Stale Road, Demo Town, TN 11111':'789 Example Road, Demo Town, TN 11111']};break;
+     }
      case'intake-jobs':result={jobs:state.jobs};break;
      case'intake-job':result=state.jobs.find(job=>job.id===request.id);break;
      case'intake-save-job':result=state.jobs.find(job=>job.id===request.id);Object.assign(result,{state:request.state,reviewRows:request.reviewRows,reviewConfig:request.reviewConfig});break;
@@ -97,7 +102,7 @@ try{
   const primary='55-DR-2020-001234.02';
   window.nativeTest.jobs.push({id:'job-summons',documentId:'doc-summons',filename:'fictional-summons.pdf',sha256:'fictional-summons',state:'ready',reviewConfig:{mode:'batch',expected:1},reviewRows:[{page:1,party:'Stale automatic guess',editedFields:[]}],pages:[
    {page:1,text:'NOTICE TO FILER\n'+primary},
-   {page:2,text:'SUMMONS\nState of Alabama\nCourt Case Number\n'+primary+'\nIN THE CIRCUIT COURT OF FICTIONAL COUNTY, ALABAMA\nMorgan Fictional VS Alex Example\nNOTICE TO:\nMorgan Fictional, 123 Example Lane, Demo Town, TN 11111\n(Name and Address of Defendant)'},
+   {page:2,lines:[{text:'SUMMONS',box:[400,20,600,40],source:'pdf-text'}],text:'SUMMONS\nState of Alabama\nCourt Case Number\n'+primary+'\nIN THE CIRCUIT COURT OF FICTIONAL COUNTY, ALABAMA\nMorgan Fictional VS Alex Example\nNOTICE TO:\nMorgan Fictional, 123 Example Lane, Demo Town, TN 11111\n(Name and Address of Defendant)'},
    {page:3,text:'Case No.: 55-DR-2020-001234.01\nSupporting petition'}]});window.nativeTest.share('summons');
  });
  await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.getByRole('heading',{name:'Review scanned document'}).waitFor();
@@ -109,13 +114,31 @@ try{
  assert((await page.locator('.detail-list').textContent()).includes('Morgan Fictional vs Alex Example'));
  await page.getByRole('button',{name:'Edit case',exact:true}).click();assert.equal(await page.locator('#fld-captionDefendant').inputValue(),'Alex Example');await page.locator('#closeDialog').click();
  await page.locator('.case-title').click();await page.getByRole('button',{name:'+ Record attempt',exact:true}).click();
- await page.locator('#fld-recipient').fill('Morgan Fictional');await page.locator('#fld-method').fill('Personal service');await page.getByRole('button',{name:'Save attempt',exact:true}).click();
+ assert.equal(await page.locator('#fld-recipient').inputValue(),'Morgan Fictional');assert.equal(await page.locator('#fld-attemptAddress').inputValue(),'123 Example Lane, Demo Town, TN 11111');await page.locator('#fld-attemptAddress').fill('Slow Example');await page.waitForFunction(()=>window.nativeTest.requests.some(request=>request.operation==='intake-address-suggest'&&request.query==='Slow Example'));
+ await page.locator('#fld-attemptAddress').fill('789 Example');await page.getByRole('option',{name:'789 Example Road, Demo Town, TN 11111 · Online address',exact:true}).waitFor();
+ assert.equal(await page.getByRole('option',{name:/Stale Road/}).count(),0);await page.getByRole('option',{name:'789 Example Road, Demo Town, TN 11111 · Online address',exact:true}).click();
+ assert.equal(await page.locator('#fld-attemptAddress').inputValue(),'789 Example Road, Demo Town, TN 11111');
+ await page.locator('#fld-attemptAddress').fill('789 Example Road, Apt 4, Demo Town, TN 11111');await page.locator('#fld-recipient').focus();assert.equal(await page.locator('#fld-attemptAddress').inputValue(),'789 Example Road, Apt 4, Demo Town, TN 11111');
+ await page.locator('#fld-serviceMethod').selectOption('personal');assert.equal(await page.locator('#fld-outcome').inputValue(),'Served');await page.getByRole('button',{name:'Save attempt',exact:true}).click();
  await page.locator('.case-title').click();await page.locator('[data-action="affidavit"]').click();await page.getByRole('heading',{name:'Review generated affidavit'}).waitFor();
  assert.equal(await page.locator('#fld-respondent').inputValue(),'Alex Example');assert.equal(await page.locator('#fld-servedUpon').inputValue(),'Morgan Fictional');assert.equal(await page.locator('#fld-plaintiff').inputValue(),'Morgan Fictional');
+ assert.equal(await page.locator('#fld-method').inputValue(),'Personal service');assert.equal(await page.locator('#fld-recipient').inputValue(),'Morgan Fictional');
+ await page.locator('#closeDialog').click();await page.locator('.case-title').click();await page.getByRole('button',{name:'+ Record attempt',exact:true}).click();
+ assert.equal(await page.locator('#fld-attemptAddress').inputValue(),'123 Example Lane, Demo Town, TN 11111');await page.locator('#fld-serviceMethod').selectOption('sub');assert.equal(await page.locator('#fld-recipient').inputValue(),'');assert.equal(await page.locator('#fld-outcome').inputValue(),'Served');
+ assert.equal(await page.locator('form[data-form="attempt"]').evaluate(form=>form.checkValidity()),false);
+ await page.locator('#fld-recipient').fill('Taylor Fictional');await page.locator('#fld-relationship').fill('Spouse');await page.getByRole('button',{name:'Save attempt',exact:true}).click();await page.getByText(/Attempt saved/).waitFor();
+ await page.locator('.case-title').click();await page.locator('[data-action="affidavit"]').click();await page.getByRole('heading',{name:'Review generated affidavit'}).waitFor();
+ assert.equal(await page.locator('#fld-recipient').inputValue(),'Taylor Fictional');assert.match(await page.locator('#fld-method').inputValue(),/Sub service.*Spouse/);assert.equal(await page.locator('#fld-servedUpon').inputValue(),'Morgan Fictional');
+
+ await page.locator('#closeDialog').click();
+ await page.evaluate(()=>{window.nativeTest.jobs.push({id:'job-legacy',documentId:'doc-legacy',filename:'fictional-legacy.pdf',state:'ready',pages:[{page:1,text:'SUMMONS\nCourt Case Number: 55-DR-2020-005555.02',engine:'pdf-text'}]});window.nativeTest.share('legacy');});
+ await page.getByRole('button',{name:'Import shared documents',exact:true}).click();await page.waitForFunction(()=>window.nativeTest.requests.some(request=>request.operation==='intake-reprocess'&&request.id==='job-legacy'));
+ await page.getByRole('heading',{name:'Review scanned document'}).waitFor();assert.equal(await page.locator('[name="1-party"]').inputValue(),'Jordan Example');assert.equal(await page.locator('[name="1-address"]').inputValue(),'123 Fictional Lane, Demo Town, TN 11111');
+ assert.equal(await page.evaluate(()=>window.nativeTest.requests.filter(request=>request.operation==='intake-reprocess'&&request.id==='job-legacy').length),1);
  await page.locator('#closeDialog').click();await page.locator('#lockNow').click();await page.locator('#vaultScreen').waitFor({state:'visible'});
  const imports=await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-external-import').length);
  await page.evaluate(()=>window.nativeTest.share('four'));await page.locator('#externalUnlockNotice').waitFor({state:'visible'});
  assert.equal(await page.evaluate(()=>window.nativeTest.requests.filter(r=>r.operation==='intake-external-import').length),imports);
  assert.equal(errors.length,0,errors.join('\n'));
- console.log('PASS (SIMULATED Android bridge): locked delivery, explicit import, populated review, approval-only case creation, duplicate reuse, warm delivery without discarding a form, dismiss, multiple documents, summons recipient/caption separation through saving and affidavit defaults, and lock gating.');
+ console.log('PASS (SIMULATED Android bridge): locked delivery, explicit import, populated review, approval-only case creation, duplicate reuse, warm delivery without discarding a form, dismiss, multiple documents, summons recipient/caption separation through saving and affidavit defaults, address autocomplete with stale-result rejection and manual edits, personal/sub service through affidavit generation, and lock gating.');
 }finally{await browser.close();await rm(profile,{recursive:true,force:true});}

@@ -1,4 +1,4 @@
-import { recognizedRows, importReviewedJob, fillMissingRecognizedFields, inferredReviewMode, combineSingleRows, restoreReviewedRows } from './native-review.mjs';
+import { recognizedRows, importReviewedJob, fillMissingRecognizedFields, inferredReviewMode, combineSingleRows, restoreReviewedRows, needsOcrRefresh } from './native-review.mjs';
 import { reconcilePages } from './detainers.mjs';
 import { extractCaseFields } from './intake.mjs';
 
@@ -93,6 +93,7 @@ export function createNativeIntake(host) {
   const fieldNames=[['Case number','caseNumber'],['Person to serve / respondent','party'],['Service address','address'],['Court','court'],['County','county'],['State','state'],['Plaintiff','plaintiff'],['Caption plaintiff / petitioner','captionPlaintiff'],['Caption defendant / respondent','captionDefendant'],['To be served upon','servedUpon'],['Document type','documentType'],['Assignment date','assignedOn'],['Court date','courtDate'],['Service deadline','deadline']];
   function showReview(job){
     currentJob=job;rows=restoreReviewedRows(recognizedRows(job),job.reviewRows||[]);
+    if(needsOcrRefresh(rows)){void process(job,true);return;}
     const inferred=inferredReviewMode(rows),refreshSingle=inferred==='single'&&rows.some(row=>row.serviceInstrument&&!/detainer/i.test(row.serviceInstrument))&&Number(job.reviewConfig?.expected||0)<=1;
     const mode=refreshSingle||job.reviewConfig?.mode==='batch'&&!Number(job.reviewConfig.expected)?inferred:job.reviewConfig?.mode||inferred;
     if(mode==='single')rows=combineSingleRows(rows);
@@ -209,5 +210,5 @@ export function createNativeIntake(host) {
       'packet-print':()=>rpc('print',{documentId:currentJob.documentId,pages:currentJob.packet.pages})};
     const ticket=epoch;Promise.resolve().then(()=>actions[action]?.()).catch(error=>{if(ticket===epoch&&getData())toast(error.message);});
   });
-  return {home,gmail,unlock,lock,receive,packet,checkExternal};
+  return {home,gmail,unlock,lock,receive,packet,checkExternal,suggestAddresses:query=>rpc('address-suggest',{query})};
 }

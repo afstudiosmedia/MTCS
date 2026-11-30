@@ -49,6 +49,9 @@ try {
   assert.equal(await page.locator('.case-row').count(),1);
   await context.setOffline(true);
   await page.getByRole('button',{name:'+ Attempt',exact:true}).click();
+  const address=await page.locator('#fld-attemptAddress').inputValue();assert(address);
+  await page.locator('#fld-attemptAddress').fill(address.slice(0,6));await page.locator('.address-suggestions [role="option"]').first().click();assert.equal(await page.locator('#fld-attemptAddress').inputValue(),address);
+  await page.locator('#fld-outcome').selectOption('No answer');
   await page.locator('#fld-notes').fill('Fictional offline attempt only');
   await page.locator('#fld-method').fill('No response at the recorded address');
   await page.getByRole('button',{name:'Save attempt'}).click();

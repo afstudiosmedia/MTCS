@@ -18,3 +18,5 @@
   #printSheet dt { font-weight: bold; }
   #printSheet dd { margin: 0 0 .75rem; }
 }
+
+.address-suggestions{margin:5px 0 9px;border:1px solid var(--line);border-radius:9px;background:var(--surface);overflow:hidden}.address-suggestions button{display:block;width:100%;padding:11px;text-align:left;background:transparent;color:var(--text);border:0;border-bottom:1px solid var(--line);white-space:normal;overflow-wrap:anywhere}.address-suggestions button:hover,.address-suggestions button[aria-selected="true"]{background:#23443f}.address-suggestions small{display:block;padding:8px;color:var(--muted);font-size:11px}

@@ -72,3 +72,28 @@ test('merged OCR header cells still identify the positioned summons title and co
 test('Court Case Number is recognized even without geometry or a summons title',()=>{
  const result=extractScannedFields({page:1,text:'Court Case Number: 26-CIV-001'});assert.equal(result.suggested.caseNumber,'26-CIV-001');
 });
+test('partially positioned PDF text still recovers its unambiguous filled service line',()=>{
+ const p=summons();p.lines=p.lines.filter(row=>row.box[1]<70);const result=extractScannedFields(p);
+ assert.equal(result.suggested.party,'Morgan Fictional');assert.equal(result.suggested.address,'123 Example Lane, Demo Town, TN 11111');assert.equal(result.suggested.captionDefendant,'Alex Example');
+});
+test('duplicate embedded and OCR copies do not make incomplete service text ambiguous',()=>{
+ const p=summons();p.embeddedText=p.text;p.lines=p.lines.slice(0,1);const r=extractScannedFields(p);assert.equal(r.suggested.party,'Morgan Fictional');
+ const ambiguous={...p,text:p.text+'\nAnother Fictional, 999 Other Street, Demo Town, TN 11111'};assert.equal(extractScannedFields(ambiguous).suggested.party,undefined);
+});
+test('fragmented PDF word runs reconstruct service name and address without merging columns',()=>{
+ const p=summons();p.lines=p.lines.flatMap(node=>{const words=node.text.split(' '),step=(node.box[2]-node.box[0])/words.length;return words.map((text,i)=>({...node,text,box:[node.box[0]+i*step,node.box[1],node.box[0]+(i+1)*step-2,node.box[3]]}));});
+ const r=extractScannedFields(p);assert.equal(r.suggested.party,'Morgan Fictional');assert.equal(r.suggested.address,'123 Example Lane, Demo Town, TN 11111');
+});
+test('partially positioned scans recover an explicitly labeled stacked service block',()=>{
+ const p=summons();p.text=p.text.replace(combined,'Morgan Fictional\n123 Example Lane\nDemo Town, TN 11111');p.lines=p.lines.filter(row=>row.box[1]<70);
+ const r=extractScannedFields(p);assert.equal(r.suggested.party,'Morgan Fictional');assert.equal(r.suggested.address,'123 Example Lane, Demo Town, TN 11111');
+});
+test('old text-only scans with missing service fields refresh once without discarding deliberate edits',async()=>{
+ const {needsOcrRefresh}=await import('../web/native-review.mjs');
+ const rows=recognizedRows({pages:[{page:1,engine:'pdf-text',text:'SUMMONS\nCourt Case Number: 55-DR-2020-001234.02'}]});assert.equal(needsOcrRefresh(rows),true);
+ assert.equal(needsOcrRefresh(rows.map(row=>({...row,engine:'ocr+pdf-text'}))),false);assert.equal(needsOcrRefresh(rows.map(row=>({...row,editedFields:['party']}))),false);
+});
+test('service instruction prose containing numbers is never treated as another name/address pair',()=>{
+ const p=summons();p.lines=p.lines.filter(row=>row.box[1]<70);p.text+='\nat least 19 years of age, not a party to this proceeding\nDefendant\nthis action upon the above-named';
+ const result=extractScannedFields(p);assert.equal(result.suggested.party,'Morgan Fictional');assert.equal(result.suggested.address,'123 Example Lane, Demo Town, TN 11111');
+});

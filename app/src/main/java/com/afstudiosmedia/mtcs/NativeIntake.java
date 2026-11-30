@@ -20,6 +20,7 @@ final class NativeIntake implements AutoCloseable {
     private final Activity activity;
     private final BiConsumer<String,String> reply;
     private final ExecutorService work=Executors.newSingleThreadExecutor();
+    private final AddressLookup addressLookup;
     private final AuthorizationClient authorization;
     private SecureDocuments documents;
     private volatile boolean cancelled;
@@ -30,7 +31,7 @@ final class NativeIntake implements AutoCloseable {
     private volatile boolean importingExternal;
     private final Map<String,String> tokens=new ConcurrentHashMap<>();
     private final Map<String,Long> tokenTimes=new ConcurrentHashMap<>();
-    NativeIntake(Activity activity,BiConsumer<String,String> reply){this.activity=activity;this.reply=reply;authorization=Identity.getAuthorizationClient(activity);}
+    NativeIntake(Activity activity,BiConsumer<String,String> reply){this.activity=activity;this.reply=reply;authorization=Identity.getAuthorizationClient(activity);addressLookup=new AddressLookup(activity);}
     private void result(JSONObject request,JSONObject value,String error){
         try{JSONObject response=new JSONObject().put("ticket",request.optInt("ticket")).put("result",value==null?new JSONObject():value).put("error",error==null?"":error);
             activity.runOnUiThread(()->reply.accept("intake-rpc",response.toString()));
@@ -59,6 +60,9 @@ final class NativeIntake implements AutoCloseable {
             catch(Exception e){result(request,null,"Document store could not be unlocked.");}return true;
         }
         if(documents==null){result(request,null,"Unlock the MTCS vault first.");return true;}
+        if(op.equals("intake-address-suggest")){
+            int epoch=generation;addressLookup.search(request.optString("query"),value->{if(epoch==generation&&documents!=null)result(request,value,null);});return true;
+        }
         if(op.equals("intake-external-import")){
             if(importingExternal||pendingPick!=null){result(request,null,"Finish the current document selection or import first.");return true;}
             importingExternal=true;execute(request);return true;
@@ -313,5 +317,5 @@ final class NativeIntake implements AutoCloseable {
     }
     static String safeMessage(Exception e){return e instanceof IOException?e.getMessage():"Processing failed. Check document format, authorization, and available storage, then retry.";}
     void lock(){if(cameraCapture!=null){cameraCapture.close();cameraCapture=null;}generation++;cancelled=true;tokens.clear();tokenTimes.clear();pendingAuth=null;pendingPick=null;SecureDocuments previous=documents;documents=null;if(previous!=null)work.execute(previous::close);}
-    @Override public void close(){lock();work.shutdown();}
+    @Override public void close(){lock();addressLookup.close();work.shutdown();}
 }

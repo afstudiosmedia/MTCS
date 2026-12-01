@@ -26,3 +26,7 @@ The dark interface, passphrase-encrypted case vault, biometric shortcut, attempt
 The initial PC client hosts a browser interface and a shared encrypted vault on Windows, with owner login, conflict-safe saves and private Tailscale HTTPS phone access. Portable Windows packages include the official Node runtime and launch/setup helpers. Start with [the PC setup guide](docs/MTCS-PC-START-HERE.md).
 
 For source development, run `npm run pc`. Optional `MTCS_PC_DATA` selects a private data directory. Android retains an independent offline vault and can pair with PC 0.1.1 for encrypted record synchronization while unlocked. Scanned originals remain in Android storage, and native document/Gmail/OCR functions remain on Android.
+
+## Windows installer
+
+The PC 0.1.1 client can also be installed with a per-user Windows setup executable, with Start menu/desktop shortcuts, optional startup and an uninstaller that keeps vault/login/pairing data. See [installer setup and verification](docs/WINDOWS-INSTALLER.md). Application files are installed separately from `%LOCALAPPDATA%\MTCS-PC`.

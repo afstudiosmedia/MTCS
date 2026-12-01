@@ -1,8 +1,9 @@
 import { daysUntil } from './model.mjs';
-import { extractPartyFields } from './party-fields.mjs';
+import { extractPartyFields,STATES } from './party-fields.mjs';
+import {pageContext} from './packet-context.mjs';
 
 const LABELS = {
-  caseNumber: '(?:(?:court[ \\t]+)?case|docket|file|civil[ \\t]+action)(?:[ \\t]+(?:number|no\\.?|#))?',
+  caseNumber: '(?:(?:court[ \\t]+)?case|docket|file|index|cause|action|civil[ \\t]+action)(?:[ \\t]+(?:number|no\\.?|#))?',
   assignedOn: 'assignment[ \\t]+date|assigned[ \\t]+on|date[ \\t]+assigned',
   deadline: 'service[ \\t]+deadline|serve[ \\t]+by|service[ \\t]+due|deadline',
   documentType: 'document[ \\t]+type|documents',
@@ -18,6 +19,7 @@ const LABELS = {
   receivedBy: 'received[ \\t]+by',
   receivedFor: 'received[ \\t]+for|for',
 };
+const stateName=new RegExp('^(?:'+STATES+')$','i');
 const mandatoryColon = Object.values(LABELS).map(label=>'('+label+')').join('|');
 const fields = new RegExp('(?:^|[\\t\\n]| {2,})[ \\t]*('+mandatoryColon+')[ \\t]*:[ \\t]*','gim');
 const byLabel = Object.entries(LABELS).map(([key,label])=>[key,new RegExp('^(?:'+label+')$','i')]);
@@ -45,7 +47,7 @@ export function extractCaseFields(raw,includeAlternatives=false) {
     let value=lines[0]?.trim().slice(0,400)||'';
     if (/^[_ .—-]+$/.test(value)) value='';
     if(key==='caseNumber')value=value.replace(/\s+page\s+\d+\b.*$/i,'');
-    if (key==='caseNumber' && !/^[\p{L}\d][\p{L}\d./ -]{2,79}$/u.test(value)) value='';
+    if (key==='caseNumber' && !/^[\p{L}\d][\p{L}\d:./ -]{2,79}$/u.test(value)) value='';
     if (['courtDate','assignedOn','deadline'].includes(key)) value=dateValue(value);
     if (key==='address' && /^\s*[\p{L} .'-]+,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\s*$/u.test(lines[1]||'')) value+=', '+lines[1].trim();
     if (key && !['party','address'].includes(key)) add(key,value.trim());
@@ -59,13 +61,20 @@ export function extractCaseFields(raw,includeAlternatives=false) {
     if(['party','address','receivedFor'].includes(key))continue;
     let value=match[2].trim()||textLines[i+1]||'';
     if(!value||/^[_ .—-]+$/.test(value)||byLabel.some(([,pattern])=>pattern.test(value.replace(/:$/,''))))continue;
-    if(key==='caseNumber')value=value.match(/^[\p{L}\d][\p{L}\d./-]{2,79}\b/u)?.[0]||'';
+    if(key==='caseNumber')value=value.match(/^[\p{L}\d][\p{L}\d:./-]{2,79}\b/u)?.[0]||'';
     if(['state','county'].includes(key))value=value.replace(/^of\s+/i,'');
     if(['courtDate','assignedOn','deadline'].includes(key))value=dateValue(value);
     if(value)add(key,value.slice(0,400));
   }
   for (const line of text.split('\n')) {
-    const state=line.match(/^\s*STATE OF ([\p{L} ]{3,30})\s*$/iu);
+    // Captions vary by jurisdiction; use anchored court headers, not body prose.
+    const courtHeader=line.trim().match(/^(?:IN (?:THE )?)?((?:(?:UNITED STATES|U\.?S\.?|SUPREME|SUPERIOR|DISTRICT|CIRCUIT|CHANCERY|GENERAL SESSIONS|COUNTY|MUNICIPAL|JUSTICE|MAGISTRATE|FAMILY|JUVENILE|PROBATE|SMALL CLAIMS|CIVIL|CRIMINAL|COURT OF COMMON PLEAS|COURT OF CLAIMS|COURT OF APPEALS)[\p{L} .’'-]*?\bCOURT|COURT OF (?:COMMON PLEAS|CLAIMS|APPEALS)))(?:\s+(?:OF|FOR|IN)\s+(?:THE\s+)?(.+?))?\s*$/iu);
+    if(courtHeader&&!candidates.has('court'))add('court',courtHeader[1].trim());
+    const stateHeader=line.trim().match(/^(?:(?:IN THE )?(?:SUPREME|SUPERIOR|DISTRICT|CIRCUIT|FAMILY|COUNTY) COURT OF (?:THE )?(?:STATE|COMMONWEALTH) OF|(?:SUPERIOR|DISTRICT) COURT OF)\s+([\p{L} ]+?)(?:,?\s+COUNTY OF\s+([\p{L} .'-]+))?\s*$/iu);
+    if(stateHeader&&stateName.test(stateHeader[1].trim())){if(!candidates.has('state'))add('state',stateHeader[1].trim());if(stateHeader[2]&&!candidates.has('county'))add('county',stateHeader[2].trim());}
+    const reverseCounty=line.trim().match(/^([\p{L} .'-]+?)\s+COUNTY(?:,\s*([\p{L} ]+))?\s*$/iu);
+    if(reverseCounty&&!/^(?:IN|FOR|OF|COUNTY)\b/i.test(reverseCounty[1])){if(!candidates.has('county'))add('county',reverseCounty[1].trim());if(reverseCounty[2]&&!candidates.has('state'))add('state',reverseCounty[2].trim());}
+    const state=line.match(/^\s*(?:THE )?(?:STATE|COMMONWEALTH) OF ([\p{L} ]{3,30})\s*$/iu);
     if (state && !candidates.has('state')) add('state',state[1].trim());
     const county=line.match(/^\s*COUNTY OF ([\p{L} .'-]{2,40})\s*$/iu);
     if (county && !candidates.has('county')) add('county',county[1].trim());
@@ -82,7 +91,7 @@ export function extractCaseFields(raw,includeAlternatives=false) {
     if (values.size===1) suggested[key]=values.values().next().value;
     else conflicts.push(key);
   }
-  const document=text.match(/\b(detainer|summons|subpoena|complaint|DCS)\b/i)?.[1];
+  const context=pageContext(text),document=context.serviceInstrument||text.match(/\b(detainer|summons|subpoena|complaint|DCS)\b/i)?.[1];
   const partyFields=extractPartyFields(text,includeAlternatives);
   Object.assign(suggested,partyFields.suggested);
   conflicts.push(...partyFields.conflicts);

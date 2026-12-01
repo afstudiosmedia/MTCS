@@ -5,6 +5,7 @@ import {pageContext} from './packet-context.mjs';
 const canonical={party:'Respondent',address:'Service Address',plaintiff:'Plaintiff',caseNumber:'Case Number',court:'Court',county:'County',state:'State',courtDate:'Court Date',deadline:'Service Deadline',assignedOn:'Assignment Date',documentType:'Document Type',servedUpon:'To be served upon'};
 const compact=value=>String(value||'').replace(/\s+/g,' ').trim();
 const normalized=value=>compact(value).toLowerCase().replace(/[.,]/g,'');
+const directedLabel=/^(?:NOTICE TO|TO)(?: THE)?(?: (?:ABOVE[- ]NAMED )?(?:DEFENDANT|RESPONDENT|PERSON TO BE SERVED)(?:\(S\)|S)?)?(?:\s*\((?:AVISO AL DEMANDADO|name(?: and address)? of (?:the )?defendant)\))?\s*[:：]\s*/i;
 const street=/^(?:\d+[A-Z]?(?:[-/]\d+)?\s+\S|P\.?\s*O\.?\s+Box\b|Post Office Box\b|(?:RR|HC|Rural Route)\s+\w)/i;
 
 function label(raw){
@@ -16,13 +17,13 @@ function label(raw){
   }
   if(/\b(?:plaintiffs?|petitioners?)\b/.test(text)&&!text.replace(/\b(?:plaintiffs?|petitioners?|name|and|address|of|the|information|details)\b/g,'').trim())return {key:'plaintiff',role:'other'};
   if(/^(?:attorney|counsel|clerk|sheriff|process server)(?:\s|$)/.test(text))return {key:'other',role:'other'};
-  if(/^(?:service address|physical address|residential address|last known address|address for service)$/.test(text))return {key:'address'};
+  if(/^(?:service address|physical address|residential address|last known address|address for service|address of person to be served)$/.test(text))return {key:'address'};
   if(/^(?:street |mailing )?address(?: line 1)?$/.test(text))return {key:'generic-address'};
   if(/^(?:full )?name$/.test(text))return {key:'generic-name'};
   if(/^name (?:and )?address$/.test(text))return {key:'generic-combined'};
   if(/^(?:city|state|zip|zip code|postal code)$/.test(text))return {key:text==='state'?'state':'address-component'};
   if(/^(?:court state|jurisdiction state)$/.test(text))return {key:'state',jurisdiction:true};
-  if(/^(?:(?:court )?case|docket|file|civil action)(?: (?:number|no|n0))?$/.test(text))return {key:'caseNumber'};
+  if(/^(?:(?:court )?case|docket|file|index|cause|action|civil action)(?: (?:number|no|n0))?$/.test(text))return {key:'caseNumber'};
   if(/^(?:court date|hearing date|trial date|hearing on)$/.test(text))return {key:'courtDate'};
   if(/^(?:service deadline|serve by|service due|deadline)$/.test(text))return {key:'deadline'};
   if(/^(?:assignment date|assigned on|date assigned)$/.test(text))return {key:'assignedOn'};
@@ -83,7 +84,7 @@ export function extractScannedFields(page){
   const text=[page.embeddedText||'',page.text||''].filter(Boolean).join('\n');
   const baseline=extractCaseFields(text,true),nodes=nodesFor(page),entries=nodes.map(node=>({node,field:classified(node)})),roles=entries.filter(entry=>entry.field?.role);
   // OCR can put the title and neighboring header cells in one text line.
-  const context=pageContext([text,...nodes.map(node=>node.text)].join('\n'));
+  const context=pageContext([...nodes.filter(node=>node.box[1]<350).map(node=>node.text),text].join('\n'));
   const candidates=new Map();
   function add(key,value,node,method,priority){
     value=valid(key,value);if(!value)return;
@@ -151,7 +152,7 @@ export function extractScannedFields(page){
     return parts.join('\n');
   }
   for(const field of page.formFields||[]){const found=label(field.label);if(found&&canonical[found.key]){if(found.key==='state'&&!found.jurisdiction&&field.box&&scope(field)?.field.role)continue;add(found.key,field.value,field,'PDF form field',5);}}
-  for(const match of text.matchAll(/^\s*STATE OF ([\p{L} ]{2,40})\s*$/gimu))if(/\bcourt\b/i.test(text))add('state',match[1].trim(),null,'Court caption',3);
+  for(const match of text.matchAll(/^\s*(?:THE )?(?:STATE|COMMONWEALTH) OF ([\p{L} ]{2,40})\s*$/gimu))if(/\bcourt\b/i.test(text))add('state',match[1].trim(),null,'Court caption',3);
   for(const match of text.matchAll(/^\s*IN THE .{0,80}?COURT\s+(?:OF|FOR|IN)\s+.{0,60}?COUNTY,\s*([\p{L} ]{2,30}?)(?:\s+COUNTY,.*)?\s*$/gimu))add('state',match[1].trim(),null,'Court caption',3);
   for(const {node,field}of entries){
     if(!field)continue;
@@ -176,14 +177,26 @@ export function extractScannedFields(page){
     }
   }
   if(context.serviceInstrument){
+    const directedLines=text.split('\n');
+    for(let i=0;i<directedLines.length;i++)if(directedLabel.test(directedLines[i].trim())&&!/^NOTICE TO\s*[:：]/i.test(directedLines[i].trim())){
+      const block=directedLines.slice(i,i+7).join('\n').replace(directedLabel,'Respondent: ').replace(/Respondent: \((?:name(?: and address)? of (?:the )?defendant|person to be served)\)\s*/i,'Respondent: ');
+      const target=extractCaseFields(block,true);
+      for(const key of ['party','address'])if(target.suggested[key]&&!target.conflicts.includes(key))add(key,target.suggested[key],null,'Directed summons recipient',5);
+      if(target.suggested.party&&!target.conflicts.includes('party'))add('servedUpon',target.suggested.party,null,'Directed summons recipient',5);
+      const caption=extractCaseFields(directedLines.slice(0,i).join('\n')).suggested.party;
+      if(caption&&target.suggested.party&&normalized(caption)!==normalized(target.suggested.party)){
+        if(!candidates.has('captionDefendant'))candidates.set('captionDefendant',[]);
+        candidates.get('captionDefendant').push({value:caption,priority:5,evidence:{page:page.page,method:'Labeled court caption',text:caption}});
+      }
+    }
     add('documentType',context.serviceInstrument,null,'Service instrument title',6);
     // The notice recipient may differ from the defendant named in the caption.
     // Match the actual service block, including centered labels below filled lines.
-    const anchors=nodes.filter(node=>/^NOTICE TO\s*[:：]/i.test(node.text)||classified(node)?.key==='servedUpon'||label(node.text)?.combined&&label(node.text)?.role==='party');
+    const anchors=nodes.filter(node=>directedLabel.test(node.text)||classified(node)?.key==='servedUpon'||label(node.text)?.combined&&label(node.text)?.role==='party');
     function pair(value){const fields=extractCaseFields('Respondent: '+value).suggested;return fields.party&&fields.address&&valid('party',fields.party)?fields:null;}
     for(const anchor of anchors){
       const h=Math.max(8,anchor.box[3]-anchor.box[1]);
-      const inline=anchor.text.match(/^NOTICE TO\s*[:：]\s*(.+)$/i)?.[1]||classified(anchor)?.inline;
+      const inline=(directedLabel.test(anchor.text)?anchor.text.replace(directedLabel,''):null)||classified(anchor)?.inline;
       const values=nodes.filter(node=>node!==anchor&&(
         node.box[0]>=anchor.box[2]-3&&Math.abs((node.box[1]+node.box[3]-anchor.box[1]-anchor.box[3])/2)<h*.75||
         label(anchor.text)?.combined&&node.box[3]<=anchor.box[1]+3&&anchor.box[1]-node.box[3]<h*2.5&&node.box[2]>anchor.box[0]&&node.box[0]<anchor.box[2]

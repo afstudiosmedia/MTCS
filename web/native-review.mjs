@@ -1,7 +1,7 @@
 import { recognizePage, reconcilePages } from './detainers.mjs';
 import { duplicateCase, daysUntil } from './model.mjs';
 import { uuid } from './vault.mjs';
-import {packetContext} from './packet-context.mjs';
+import {packetContext,preferredFieldRows} from './packet-context.mjs';
 import {unifiedPartyFields} from './review-fields.mjs';
 export const REVIEW_FIELDS=['caseNumber','party','address','court','county','state','plaintiff','captionPlaintiff','captionDefendant','servedUpon','deadline','courtDate','assignedOn','documentType','receivedBy','receivedFor'];
 export function savedReviewRows(rows){return rows.map(row=>Object.fromEntries(['page','side','ignored','editedFields','evidence',...REVIEW_FIELDS].filter(key=>row[key]!==undefined).map(key=>[key,row[key]])));}
@@ -30,8 +30,8 @@ export function combineSingleRows(rows,keepFirst=false){
   const context=packetContext(active);
   for(const key of REVIEW_FIELDS){
     if(first.editedFields?.includes(key)||keepFirst&&String(first[key]||'').trim())continue;
-    const primary=context.single&&context.service.length?context.service:[];
-    const sources=primary.some(row=>String(row[key]||'').trim()||row.conflicts.includes(key))?primary:active;
+    const sources=preferredFieldRows(active,key).map(row=>({...row}));
+    first[key]='';first.conflicts=first.conflicts.filter(field=>field!==key);
     if(sources.some(row=>row.conflicts.includes(key))){first[key]='';if(!first.conflicts.includes(key))first.conflicts.push(key);continue;}
     const values=new Map();
     for(const row of sources){const value=String(row[key]||'').trim();if(value&&!row.conflicts.includes(key))values.set(value.replace(/\s+/g,' ').toLowerCase(),{row,value});}
@@ -117,7 +117,7 @@ export function importReviewedJob(data,job,options,now) {
       if(!(existing.documents??=[]).some(item=>item.jobId===document.jobId&&item.documentId===document.documentId))existing.documents.push(document);
       for(const [key,value] of Object.entries(fields))if(value)existing[key]=value;
       existing.caseReferences=[...new Set([...(existing.caseReferences||[]),...references])];
-    } else data.cases.push({id:uuid(),clientId,batchId:batch?.id||'',type:mode==='batch'?'Detainer':/detainer/i.test(fields.documentType)?'Detainer':/\bDCS\b/i.test(fields.documentType)?'DCS':/summons|subpoena|complaint/i.test(fields.documentType)?'Civil':fields.documentType?'Other':source.type||'Other',...fields,
+    } else data.cases.push({id:uuid(),clientId,batchId:batch?.id||'',type:mode==='batch'?'Detainer':/detainer/i.test(fields.documentType)?'Detainer':/\bDCS\b/i.test(fields.documentType)?'DCS':/summons|subpoena|complaint|citation|writ|civil warrant|notice|order to show cause|rule to show cause/i.test(fields.documentType)?'Civil':fields.documentType?'Other':source.type||'Other',...fields,
       caseNumber:packet.caseNumber,status:'Pending',attempts:[],returnSubmitted:false,closedAt:null,createdAt:now,
       emailRef:job.messageId||'',documents:[document],packetPages:packet.pages,caseReferences:references});
     existingNumbers.add(packet.caseNumber);

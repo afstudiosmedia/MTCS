@@ -13,7 +13,7 @@ const pill=document.querySelector('.local-pill');if(pill)pill.textContent='● S
 const target=document.querySelector('.content-wrap');const banner=document.createElement('div');banner.className='notice';
 const line=document.createElement('div');line.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';
 const description=document.createElement('strong');description.textContent=session.local?'Shared PC vault':'Connected to your PC';line.append(description,button());banner.append(line);
-const hint=document.createElement('p');hint.textContent='Lock and unlock to load changes from your other device.';hint.style.marginBottom='0';banner.append(hint);
+const hint=document.createElement('p');hint.textContent='Updates arrive automatically while this vault is unlocked.';hint.style.marginBottom='0';banner.append(hint);
 if(session.local){const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Phone access';summary.style.cssText='cursor:pointer;margin-top:12px';details.append(summary);
  const label=document.createElement('p');if(session.remoteOrigin){const link=document.createElement('a');link.href=session.remoteOrigin;link.textContent=session.remoteOrigin;link.style.overflowWrap='anywhere';label.append(link);}else label.textContent='Run Enable Phone Access.cmd on your PC, then refresh this page.';
  details.append(label);banner.append(details);

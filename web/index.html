@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
   <meta name="theme-color" content="#0b111a" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.ts.net:443 https://*.ts.net:8443; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./affidavit-print.css" />
@@ -31,7 +31,7 @@
       </form>
       <button id="bioUnlock" class="button wide hidden" type="button">Unlock with biometrics</button>
       <button id="restoreLocked" class="button subtle wide" type="button">Restore encrypted backup</button>
-      <p class="fineprint">Your case metadata is encrypted locally using a passphrase. This early version has no automatic sync or password recovery. Keep an encrypted backup.</p>
+      <p class="fineprint">Your case metadata is encrypted using your passphrase. Keep an encrypted backup. Optional private PC synchronization is configured in Security & backup.</p>
     </div>
   </main>
 
@@ -49,7 +49,7 @@
         <button data-view="clients" class="nav-item"><span aria-hidden="true">◫</span> Clients & portals</button>
         <button data-view="settings" class="nav-item"><span aria-hidden="true">⚙</span> Security & backup</button>
       </nav>
-      <div class="side-footer"><span class="status-dot"></span> Local-only vault <small>v0.1.14 alpha</small></div>
+      <div class="side-footer"><span class="status-dot"></span> Local-only vault <small>v0.1.15 alpha</small></div>
     </aside>
     <div class="main-column">
       <header class="topbar">

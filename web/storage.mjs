@@ -66,3 +66,11 @@ export async function writeVault(encrypted, expected) {
   });
   try { localStorage.removeItem(STORAGE_KEY); } catch { /* Committed vault remains authoritative. */ }
 }
+
+// The sync configuration and merge baseline are encrypted by the unlocked vault passphrase.
+export async function readSyncSecret(){
+  const db=await openDatabase();return new Promise((resolve,reject)=>{const request=db.transaction('vault').objectStore('vault').get('mtcs-sync-v1');request.onsuccess=()=>resolve(request.result||null);request.onerror=()=>reject(request.error);});
+}
+export async function writeSyncSecret(encrypted){
+  const db=await openDatabase();return new Promise((resolve,reject)=>{const tx=db.transaction('vault','readwrite'),store=tx.objectStore('vault');if(encrypted===null)store.delete('mtcs-sync-v1');else store.put(encrypted,'mtcs-sync-v1');tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error('Sync settings could not be saved.'));});
+}

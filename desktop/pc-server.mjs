@@ -3,8 +3,9 @@ import {readFile,mkdir} from 'node:fs/promises';
 import {join,resolve,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomBytes} from 'node:crypto';
+import {createSyncApi} from './sync-api.mjs';
 import {createPcStore,PcError,MAX_VAULT} from './pc-store.mjs';
-const root=resolve(import.meta.dirname,'..'),VERSION='0.1.0-alpha';
+const root=resolve(import.meta.dirname,'..'),VERSION='0.1.1-alpha';
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.webmanifest':'application/manifest+json'};
 const safeHeaders={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; frame-src 'none'"};
 const reply=(value,status=200,extra={})=>new Response(typeof value==='string'?value:JSON.stringify(value),{status,headers:{...safeHeaders,'Content-Type':typeof value==='string'?'text/plain; charset=utf-8':'application/json',...extra}});
@@ -12,6 +13,7 @@ const token=()=>randomBytes(32).toString('base64url');
 export function validRemoteOrigin(value){try{const url=new URL(value);return url.protocol==='https:'&&url.hostname.endsWith('.ts.net')&&!url.username&&!url.password&&url.pathname==='/'&&!url.search&&!url.hash&&url.origin===value;}catch{return false;}}
 export async function remoteOriginFrom(directory){try{const config=JSON.parse(await readFile(join(directory,'pc-config.json'),'utf8'));return validRemoteOrigin(config.remoteOrigin)?config.remoteOrigin:null;}catch(error){if(error.code==='ENOENT')return null;throw error;}}
 export function createPcHandler({directory,port=4180,store=createPcStore(directory),clock=Date.now,getRemoteOrigin=()=>remoteOriginFrom(directory),webRoot=join(root,'web')}={}){
+ const syncApi=createSyncApi({directory,store,clock});
  const localOrigin='http://127.0.0.1:'+port,sessions=new Map(),failures=new Map();
  const cookieName='mtcs_pc_session';let authQueue=Promise.resolve();
  const serializedAuth=action=>{const result=authQueue.then(action);authQueue=result.catch(()=>{});return result;};
@@ -22,6 +24,7 @@ export function createPcHandler({directory,port=4180,store=createPcStore(directo
   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new PcError(400,'Invalid JSON request.');}
  };
  return async function handle(request,{remoteAddress='127.0.0.1'}={}){
+  let cors={};
   try{
    // The listener and its HTTPS reverse proxy communicate only over loopback.
    if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(remoteAddress))throw new PcError(403,'Use the private HTTPS phone address.');
@@ -55,6 +58,22 @@ export function createPcHandler({directory,port=4180,store=createPcStore(directo
     });
    }
    if(url.pathname==='/api/pc/logout'&&request.method==='POST'){mutating();sessions.delete(sessionId);return reply({ok:true},200,{'Set-Cookie':cookie('',0)});}
+   if(url.pathname==='/api/pc/devices'){
+    authenticated();if(request.method==='GET')return reply({devices:await syncApi.list()});
+    if(request.method==='POST'){mutating();return reply(await syncApi.revoke((await parseBody(request,4096)).id));}
+    throw new PcError(405,'Method not allowed.');
+   }
+   if(url.pathname.startsWith('/api/sync/')){
+    if(isLocal||!secure)throw new PcError(403,'Use the configured private HTTPS phone address for pairing.');
+    cors=syncApi.cors(request);
+    if(request.method==='OPTIONS')return new Response(null,{status:204,headers:{...safeHeaders,...cors}});
+    if(url.pathname==='/api/sync/pair'&&request.method==='POST')return reply(await syncApi.pair(await parseBody(request,4096)),200,cors);
+    const device=await syncApi.authorize(request);
+    if(url.pathname==='/api/sync/disconnect'&&request.method==='POST')return reply(await syncApi.revoke(device.id),200,cors);
+    if(url.pathname==='/api/sync/vault'&&request.method==='GET')return reply(await store.readVault(),200,cors);
+    if(url.pathname==='/api/sync/vault'&&request.method==='PUT'){const body=await parseBody(request,syncApi.maxBody);return reply(await store.writeVault(body.encrypted,body.expectedRevision),200,cors);}
+    throw new PcError(404,'Not found.');
+   }
    if(url.pathname==='/api/pc/vault'){
     authenticated();if(request.method==='GET')return reply(await store.readVault());
     if(request.method==='PUT'){mutating();const body=await parseBody(request,MAX_VAULT+16384);return reply(await store.writeVault(body.encrypted,body.expectedRevision));}
@@ -77,11 +96,11 @@ export function createPcHandler({directory,port=4180,store=createPcStore(directo
    if(file==='index.html'){
     contents=contents.toString().replace('<head>','<head>\n<meta name="mtcs-storage" content="pc">').replace('</body>','<script type="module" src="/pc/pc-client.mjs"></script></body>')
      .replace('Your assignments. One place. Less to remember.','PC command center · Private phone access')
-     .replace('Your case metadata is encrypted locally using a passphrase. This early version has no automatic sync or password recovery. Keep an encrypted backup.','Unlock the shared PC vault with its passphrase. Changes are stored encrypted on your PC. Keep an encrypted backup.')
+     .replace('Your case metadata is encrypted using your passphrase. Keep an encrypted backup. Optional private PC synchronization is configured in Security & backup.','Unlock the shared PC vault with its passphrase. Changes are stored encrypted on your PC. Keep an encrypted backup.')
      .replace('Local-only vault','Shared PC vault');
    }
    return new Response(request.method==='HEAD'?null:contents,{headers:{...safeHeaders,'Content-Type':MIME[extname(file)]||'application/octet-stream'}});
-  }catch(error){if(error instanceof PcError)return reply({error:error.message},error.status);if(error.code==='ENOENT')return reply({error:'Not found.'},404);return reply({error:'The PC could not complete this request. Check the MTCS PC window.'},500);}
+  }catch(error){if(error instanceof PcError)return reply({error:error.message},error.status,cors);if(error.code==='ENOENT')return reply({error:'Not found.'},404);return reply({error:'The PC could not complete this request. Check the MTCS PC window.'},500,cors);}
  };
 }
 
@@ -98,7 +117,7 @@ export async function startPcServer({directory,port=4180,openBrowser=false}={}){
    if(response.body)for await(const chunk of response.body){if(res.destroyed)break;res.write(chunk);}res.end();
   }catch{if(!res.headersSent)res.writeHead(500,{'Cache-Control':'no-store'});res.end();}
  });
- server.requestTimeout=30_000;server.headersTimeout=15_000;
+ server.requestTimeout=90_000;server.headersTimeout=15_000;
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
  const url=`http://127.0.0.1:${port}`;
  console.log(`MTCS PC Client ${VERSION}\nOpen on this PC: ${url}\nKeep this window open while using MTCS. Press Ctrl+C to stop.\nRecords are stored outside this application folder.`);

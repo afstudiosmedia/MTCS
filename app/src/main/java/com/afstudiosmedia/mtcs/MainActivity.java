@@ -82,6 +82,9 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String path = uri.getEncodedPath();
+                if (!localOrigin(uri) && uri.getUserInfo() == null
+                        && SyncNetworkPolicy.allowed(uri.getScheme(), uri.getHost(), uri.getPort(), path,
+                            request.getMethod(), request.isForMainFrame())) return null;
                 if (!"GET".equals(request.getMethod()) || !localOrigin(uri) || path == null
                         || !path.matches("/assets/[a-zA-Z0-9_./-]+") || path.contains("..")) {
                     return missing();

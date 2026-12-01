@@ -1,6 +1,6 @@
 # MTCS Process Service Management
 
-Android-first, offline-first assignment, client, detainer, attempt, reporting, affidavit, and encrypted document management. Version 0.1.13-alpha removes the printed affidavit draft banner and broadens legal-form recognition with summons-first page selection, varied court captions, directed recipient labels and additional case-number formats. Cover letters, supporting pleadings and service returns no longer override summons identity fields. Existing selectable OCR reads, editing, attempts, document management and encrypted data remain supported.
+Android-first, offline-first assignment, client, detainer, attempt, reporting, affidavit, and encrypted document management. Version 0.1.14-alpha adds screenshot-based attempt results and editable attempt-note presets. Version 0.1.13-alpha removes the printed affidavit draft banner and broadens legal-form recognition with summons-first page selection, varied court captions, directed recipient labels and additional case-number formats. Cover letters, supporting pleadings and service returns no longer override summons identity fields. Existing selectable OCR reads, editing, attempts, document management and encrypted data remain supported.
 
 Android Gmail intake uses native Google authorization with `gmail.readonly`. Scanned PDF/image recognition uses bundled on-device ML Kit. Originals and page checkpoints stay encrypted on the device. Imported assignments require owner review before case creation. Android does not need a desktop OAuth client, Windows companion, OCR server, or paid cloud service.
 
@@ -20,3 +20,9 @@ npm test
 `node tools/server.mjs` remains available for the existing optional local browser/Windows workflows. They retain their original separate OAuth/PDF setup; Android functionality runs independently.
 
 The dark interface, passphrase-encrypted case vault, biometric shortcut, attempt history, manual reporting confirmation, and universal affidavit generation are preserved. No production records, credentials, keys, or legal documents belong in this public repository. Use fictional fixtures for tests.
+
+## Windows PC client and private phone access
+
+The initial PC client hosts a browser interface and a shared encrypted vault on Windows, with owner login, conflict-safe saves and private Tailscale HTTPS phone access. Portable Windows packages include the official Node runtime and launch/setup helpers. Start with [the PC setup guide](docs/MTCS-PC-START-HERE.md).
+
+For source development, run `npm run pc`. Optional `MTCS_PC_DATA` selects a private data directory. Android continues to operate independently; this first PC client imports encrypted case metadata backups but does not synchronize the Android app automatically or enable native document/Gmail/OCR functions on the PC.

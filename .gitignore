@@ -38,3 +38,7 @@ case-data/
 
 __pycache__/
 *.pyc
+
+# Private PC runtime data
+MTCS-PC/
+pc-runtime/

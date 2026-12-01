@@ -2,12 +2,12 @@
 // an arbitrary address elsewhere on a court form.
 const ROLE = String.raw`(?:defendant|respondent|recipient)(?:\s*\(s\)|s)?`;
 const ROLES = `${ROLE}(?:\s*[/&]\s*${ROLE})?`;
-const NAME_LABEL = `(?:name\\s+of\\s+(?:the\\s+)?${ROLES}|${ROLES}(?:['’]s)?(?:\\s+(?:full\\s+)?name)?)`;
+const NAME_LABEL = `(?:(?:person|party)\\s+to\\s+(?:be\\s+)?serve(?:d)?|name\\s+of\\s+(?:the\\s+)?${ROLES}|${ROLES}(?:['’]s)?(?:\\s+(?:full\\s+)?name)?)`;
 const COMBINED_LABEL = `(?:name\\s*(?:and|&|/)\\s*address\\s+of\\s+(?:the\\s+)?${ROLES}|${ROLES}(?:['’]s)?\\s+(?:\\(?name\\s*(?:and|&|/)\\s*address\\)?|information|details)|${ROLES}\\s*[/,]\\s*address)`;
 const ADDRESS_LABEL = `(?:(?:service|physical|residential|last\\s+known)\\s+address|address\\s+for\\s+service|${ROLES}(?:['’]s)?\\s+(?:(?:service|mailing|physical|residential)\\s+)?address|address\\s+of\\s+(?:the\\s+)?${ROLES})`;
 const OTHER_ROLE = /\b(?:plaintiff|petitioner|attorney|counsel|clerk|sheriff|process server)\b/i;
 const BOUNDARY = /^(?:plaintiff|petitioner|attorney|counsel|clerk|sheriff|process server|court\b|in the\b|case\b|docket\b|county\b|state of\b|hearing\b|return of\b|certificate\b|signature\b|telephone\b|phone\b|email\b|date\b|you are\b|to the\b|notice\b|summons\b|detainer\b|page\b)/i;
-const STATES='Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|Puerto Rico';
+export const STATES='Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|Puerto Rico';
 const CITY = new RegExp(String.raw`^[\p{L}][\p{L} .’'-]*(?:,?\s+(?:[A-Z]{2}|${STATES})\s+\d{5}(?:-\d{4})?|,\s*(?:[A-Z]{2}|${STATES}))$`,'iu');
 const UNIT = /^(?:apt\.?|apartment|unit|suite|ste\.?|building|bldg\.?|floor|fl\.?|lot|#)\s*[-\w]+(?:\s+[-\w]+){0,3}$/i;
 const STREET = /^(?:\d+[A-Z]?(?:[-/]\d+)?\s+\S|P\.?\s*O\.?\s+Box\s+\w|Post Office Box\s+\w|(?:RR|Rural Route|HC)\s+\w)/i;

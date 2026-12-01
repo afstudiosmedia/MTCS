@@ -851,7 +851,7 @@ function universalAffidavit(draft){
   const served=draft.attempt.outcome==='Served';
   const cell=(label,value)=>String(value??'').trim()?'<div><strong>'+esc(label)+'</strong> <span>'+esc(value)+'</span></div>':'';
   const row=(...cells)=>cells.some(Boolean)?'<div class="affidavit-row">'+cells.join('')+'</div>':'';
-  return '<article class="universal-affidavit"><p class="affidavit-draft">DRAFT FOR REVIEW AND SIGNATURE</p>'
+  return '<article class="universal-affidavit">'
     +'<h1>'+esc(affidavitTitle(draft.attempt))+'</h1>'
     +'<div class="affidavit-caption">'
     +row(cell('Case:',draft.caseNumber),cell('Court:',draft.court),cell('County:',u.county),cell('Court Date:',u.courtDate?shortDate(u.courtDate):''))

@@ -1,3 +1,4 @@
+import {isServedOutcome} from './model.mjs';
 export function affidavitDefaults(item, profile = {}) {
   const attempts = [...item.attempts].sort((a,b)=>Date.parse(a.when)-Date.parse(b.when));
   const selected = attempts.at(-1);
@@ -14,5 +15,5 @@ export function affidavitDefaults(item, profile = {}) {
 }
 
 export function affidavitTitle(attempt) {
-  return attempt.outcome === 'Served' ? 'Affidavit of Service' : 'Affidavit of Attempted Service';
+  return isServedOutcome(attempt.outcome) ? 'Affidavit of Service' : 'Affidavit of Attempted Service';
 }

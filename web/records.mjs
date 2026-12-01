@@ -1,7 +1,7 @@
+import {attemptCaseStatus} from './model.mjs';
 function invalidateDrafts(item){for(const draft of item.returnDrafts||[])draft.stale=true;}
 function recalculate(item){
- const attempts=[...(item.attempts||[])].sort((a,b)=>Date.parse(a.when)-Date.parse(b.when));
- item.status=attempts.some(a=>a.outcome==='Served')?'Served':attempts.at(-1)?.outcome==='Unable to serve'?'Unable':attempts.length?'Attempted':'Pending';
+ item.status=attemptCaseStatus(item.attempts);
  if(item.returnSubmitted||item.closedAt){item.returnSubmitted=false;item.closedAt=null;delete item.returnSubmittedAt;}
 }
 export function reviseAttempt(item,id,details){

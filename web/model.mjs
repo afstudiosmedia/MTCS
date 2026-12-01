@@ -1,7 +1,18 @@
 /** Pure data rules shared by the UI and Node tests. No client secrets or networking. */
 export const SCHEMA = 1;
 export const TYPES = ['Detainer', 'DCS', 'Civil', 'Other'];
-export const OUTCOMES = ['No answer', 'Served', 'Refused', 'Unable to serve', 'Other'];
+export const SUCCESSFUL_OUTCOMES = ['Authorized', 'Business', 'Corporation', 'Government Agency', 'Mail', 'Personal/Individual', 'Posted', 'Registered Agent', 'Secretary of State', 'Substitute Service - Abode', 'Substitute Service - Business', 'Substitute Service - Personal'];
+export const UNSUCCESSFUL_OUTCOMES = ['Bad Address', 'Non-Service', 'Unsuccessful Attempt'];
+// Keep legacy result values so existing attempts remain editable without migration.
+export const LEGACY_OUTCOMES = ['No answer', 'Served', 'Refused', 'Unable to serve', 'Other'];
+export const OUTCOMES = [...UNSUCCESSFUL_OUTCOMES, ...SUCCESSFUL_OUTCOMES, ...LEGACY_OUTCOMES];
+export const isServedOutcome = outcome => outcome === 'Served' || SUCCESSFUL_OUTCOMES.includes(outcome);
+export const isUnableOutcome = outcome => ['Unable to serve', 'Bad Address', 'Non-Service'].includes(outcome);
+export function attemptCaseStatus(attempts = []) {
+  const ordered = [...attempts].sort((a,b)=>Date.parse(a.when)-Date.parse(b.when));
+  return ordered.some(a=>isServedOutcome(a.outcome)) ? 'Served'
+    : isUnableOutcome(ordered.at(-1)?.outcome) ? 'Unable' : ordered.length ? 'Attempted' : 'Pending';
+}
 export const CASE_STATES = ['Pending', 'Attempted', 'Served', 'Unable', 'Return submitted'];
 export const emptyData = () => ({ schema: SCHEMA, clients: [], batches: [], cases: [], updatedAt: new Date().toISOString() });
 export const localDate = (date = new Date()) => {

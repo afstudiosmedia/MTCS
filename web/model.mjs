@@ -66,9 +66,10 @@ export function parseAttemptTime(input, disambiguation) {
   return base.toISOString();
 }
 
+export const caseLabel = item => item.caseNumber || (item.portalSource?.jobId ? 'Job '+item.portalSource.jobId : 'Case number not entered');
 export const clientLabel = client => client.account ? client.name+' · '+client.account : client.name;
 export const caseMatches = (c,query,clientId='all') => (clientId==='all'||c.clientId===clientId) &&
-    [c.caseNumber,c.party,c.address,c.type,c.court,c.notes].join(' ').toLowerCase().includes((query||'').trim().toLowerCase());
+    [c.caseNumber,c.portalSource?.jobId,c.party,c.address,c.type,c.court,c.notes].join(' ').toLowerCase().includes((query||'').trim().toLowerCase());
 export const openActions = (data, now = new Date()) => {
   const clients = new Map(data.clients.map(c=>[c.id,clientLabel(c)]));
   const actions=[];
@@ -82,7 +83,7 @@ export const openActions = (data, now = new Date()) => {
     if (hasUnreported(c) && rank>2) {rank=3;label='Attempt not reported';}
     if (needsReturn(c) && rank>3) {rank=4;label='Return outstanding';}
     if (c.status==='Pending' && rank>4) {rank=5;label='Awaiting first attempt';}
-    if (rank!==99) actions.push({caseId:c.id,caseNumber:c.caseNumber,client:clients.get(c.clientId)||'Unassigned',party:c.party,rank,label,days});
+    if (rank!==99) actions.push({caseId:c.id,caseNumber:caseLabel(c),client:clients.get(c.clientId)||'Unassigned',party:c.party,rank,label,days});
   }
   return actions.sort((a,b)=>a.rank-b.rank||a.caseNumber.localeCompare(b.caseNumber));
 };

@@ -1,0 +1,21 @@
+# Contractor assignment import trial — 0.1.16
+
+Each company login is represented by a separate client/account entry, including multiple entries using the same platform. In Clients & portals, select Import assigned job. ServeManager defaults to https://www.servemanager.com/login; PST and custom portals need their actual HTTPS URL.
+
+Android 9 and later open a temporary portal WebView in a separate process and WebView data directory. Sign in yourself, open one assigned job, then select Review this job. The app does not receive your password through a native bridge. A capture is made only after that button is tapped. The browser has no MTCS message channel or JavaScript interface, and cannot access the vault WebView. Browser cookies, local web storage, HTTP auth records and cache are cleared before each sign-in; cookies and storage are cleared again on close. An interrupted browser process is cleared on its next launch. A screen lock closes the importer. Sign-in sessions are not retained by company; each import starts signed out.
+
+Top-level navigation stays within the selected company host or explicitly recognized sibling hosts of the same platform. External identity-provider redirects and sites that disallow embedded browsers may not work. In that case open the portal in your normal browser and paste one job's text into the same import flow. Desktop uses this paste path. Android 8 uses paste/document imports.
+
+The capture excludes password fields, input values, text areas, hidden content, scripts and navigation. Visible label/value text is parsed on the device with the existing case-field extractor. Conflicting fields are left blank. Review the captured source text, fill missing details and the company’s original job number, and explicitly confirm the correct company before saving. The importer cannot independently verify the company behind a signed-in portal account. It relies on this review. Text is limited to 80,000 characters; no raw page snapshot is persisted. URL query parameters and fragments are dropped to avoid storing authentication tokens. PST pages whose job identifiers live only in query parameters need the displayed original job number entered manually.
+
+Saved source identity is company client ID + original job number. ServeManager’s internal URL identifier is never substituted for its displayed job number. Repeated imports open the existing job for review and preserve its locally saved facts. Multiple service jobs may share a court case number. Existing manual cases require an explicit linking choice. A job with attempts or return activity cannot have its facts rewritten through import; use the existing case workflow to review corrections. Existing portal reporting, documents, attempts and return history are retained. Imported jobs cannot be reassigned to another company through Edit case.
+
+This first trial imports one job at a time. It does not poll for jobs, use a contractor API, bulk-sync assignments, download attachments automatically or report attempts to an agency. Share downloaded PDFs into the existing Document Scanner separately.
+
+## Separate trial package
+
+Build with `:app:assembleDebug :app:testDebugUnitTest -PmtcsContractorTrial=true`. The application ID is `com.afstudiosmedia.mtcs.contractortrial`, the launcher label is MTCS Import Trial, and it has its own vault and browser data. It installs alongside the existing MTCS app. This is a development-signed trial, not an update signed with the owner's MTCS release key. Google authorization configured for the production package does not apply to this trial identity. The production package and release signing configuration remain available for an eventual release build with the existing key.
+
+## Validation
+
+Run `npm test` and `node tests/portal-browser-check.mjs` (set MTCS_CHROME to a Chromium/headless-shell executable if needed). The portal test uses fictional jobs and exercises four company accounts, duplicate handling, review, encrypted reopen, source identity, mobile layout and capture privacy. Java tests cover URL restrictions and removal of query/fragment tokens. Native browser login and real company-page layouts require a physical device/account test. No company accounts were accessed during automated testing.

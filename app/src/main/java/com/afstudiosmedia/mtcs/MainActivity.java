@@ -39,6 +39,9 @@ public final class MainActivity extends Activity {
     private static final int EXPORT = 161;
     private static final int RESTORE = 162;
     private static final int INTAKE = 163;
+    private static final int PORTAL = 166;
+    private String portalClient;
+    private long portalTicket = -1;
     private static final int MAX_BACKUP = 25 * 1024 * 1024;
 
     private final ExecutorService files = Executors.newSingleThreadExecutor();
@@ -189,6 +192,25 @@ public final class MainActivity extends Activity {
                     catch(IOException e){runOnUiThread(()->respond("documents-restore-error",e.getMessage()));}
                 });return;
             }
+            if ("portal-cancel".equals(operation)) {
+                portalClient = null; portalTicket = -1;
+                try { finishActivity(PORTAL); } catch (RuntimeException ignored) { }
+                return;
+            }
+            if ("portal-open".equals(operation)) {
+                JSONObject result = new JSONObject().put("ticket",request.optLong("ticket"))
+                        .put("clientId",request.optString("clientId"));
+                if (Build.VERSION.SDK_INT < 28 || PortalPolicy.host(request.optString("url")) == null) {
+                    result.put("error","Use paste importing on this device, or add a valid HTTPS company portal URL.");
+                    respond("portal-error",result.toString());return;
+                }
+                if (portalClient != null) return;
+                portalClient = request.getString("clientId");portalTicket = request.getLong("ticket");
+                startActivityForResult(new Intent(this,PortalImportActivity.class)
+                        .putExtra("url",request.getString("url")).putExtra("clientId",portalClient)
+                        .putExtra("label",request.optString("label")).putExtra("ticket",portalTicket),PORTAL);
+                return;
+            }
             if (nativeIntake != null && nativeIntake.handle(request)) return;
             if (operation.startsWith("bio-")) { biometricRequest(operation, request); return; }
             if ("intake-document".equals(operation)) {
@@ -288,6 +310,16 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
+        if (request == PORTAL) {
+            if (portalClient == null) return;
+            try {
+                JSONObject value = result == RESULT_OK && intent != null ? new JSONObject(intent.getStringExtra("result"))
+                        : new JSONObject().put("clientId",portalClient).put("ticket",portalTicket);
+                if (portalClient.equals(value.optString("clientId")) && portalTicket == value.optLong("ticket",-1))
+                    respond(result == RESULT_OK ? "portal-result" : "portal-cancelled",value.toString());
+            } catch (Exception ignored) { }
+            portalClient = null;portalTicket = -1;return;
+        }
         if (nativeIntake != null) nativeIntake.activityResult(request, result, intent);
         if (request != EXPORT && request != RESTORE && request != INTAKE) return;
         String encrypted = exportData;

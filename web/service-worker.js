@@ -1,5 +1,5 @@
-const CACHE='mtcs-static-v17';
-const FILES=['./','./index.html','./styles.css','./app.js','./portal-import.mjs','./portal-ui.mjs','./native-intake.mjs','./native-review.mjs','./reminders.mjs','./affidavit.mjs','./attempts.mjs','./records.mjs','./field-region.mjs','./read-choices.mjs','./review-fields.mjs','./addresses.mjs','./affidavit-print.css','./intake.mjs','./party-fields.mjs','./layout-fields.mjs','./packet-context.mjs','./model.mjs','./vault.mjs','./storage.mjs','./sync-ui.mjs','./sync-client.mjs','./sync-merge.mjs','./detainers.mjs','./pdf-review.mjs','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const CACHE='mtcs-static-v18';
+const FILES=['./','./index.html','./styles.css','./app.js','./portal-import.mjs','./portal-ui.mjs','./portal-batch.mjs','./native-intake.mjs','./native-review.mjs','./reminders.mjs','./affidavit.mjs','./attempts.mjs','./records.mjs','./field-region.mjs','./read-choices.mjs','./review-fields.mjs','./addresses.mjs','./affidavit-print.css','./intake.mjs','./party-fields.mjs','./layout-fields.mjs','./packet-context.mjs','./model.mjs','./vault.mjs','./storage.mjs','./sync-ui.mjs','./sync-client.mjs','./sync-merge.mjs','./detainers.mjs','./pdf-review.mjs','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES)).then(()=>self.skipWaiting()));
 });

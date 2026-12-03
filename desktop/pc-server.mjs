@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {randomBytes} from 'node:crypto';
 import {createSyncApi} from './sync-api.mjs';
 import {createPcStore,PcError,MAX_VAULT} from './pc-store.mjs';
-const root=resolve(import.meta.dirname,'..'),VERSION='0.1.1-alpha';
+const root=resolve(import.meta.dirname,'..'),VERSION='0.1.2-alpha';
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.webmanifest':'application/manifest+json'};
 const safeHeaders={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; frame-src 'none'"};
 const reply=(value,status=200,extra={})=>new Response(typeof value==='string'?value:JSON.stringify(value),{status,headers:{...safeHeaders,'Content-Type':typeof value==='string'?'text/plain; charset=utf-8':'application/json',...extra}});

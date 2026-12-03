@@ -25,7 +25,7 @@ export function portalSuggestions(raw){
 export function findPortalCase(data,clientId,jobId){
  return data.cases.find(item=>item.clientId===clientId&&item.portalSource?.jobId===jobId);
 }
-export function savePortalAssignment(data,{clientId,jobId,sourceUrl,fields,confirmedCompany,caseId='',id,now=new Date().toISOString()}){
+export function savePortalAssignment(data,{clientId,jobId,sourceUrl,fields,confirmedCompany,caseId='',id,now=new Date().toISOString(),allowMissingCaseNumber=false}){
  const client=data.clients.find(item=>item.id===clientId);if(!client)throw new Error('The selected company account no longer exists.');
  if(!confirmedCompany)throw new Error('Confirm the company account shown on this assignment.');
  jobId=text(jobId,80);if(!jobId)throw new Error('Enter the original job number shown by the company.');
@@ -35,9 +35,9 @@ export function savePortalAssignment(data,{clientId,jobId,sourceUrl,fields,confi
  if(sameJob&&sameJob.id!==caseId)throw new Error('This job is already imported. Reopen its import to review changes.');
  if(old?.portalSource&&(old.portalSource.jobId!==jobId||old.portalSource.system!==client.system))throw new Error('The original job number or platform changed. Cancel and start a new import.');
  const caseNumber=text(fields.caseNumber,160),party=text(fields.party,200);
- if(!caseNumber||!party)throw new Error('Review the case number and person to serve before saving.');
+ if((!caseNumber&&!allowMissingCaseNumber)||!party)throw new Error('Review the case number and person to serve before saving.');
  // Multiple jobs may share a court case. Unlinked existing cases need a deliberate link, never an automatic merge.
- const unlinked=data.cases.find(item=>item.clientId===clientId&&item.id!==caseId&&!item.portalSource&&item.caseNumber.toLowerCase()===caseNumber.toLowerCase());
+ const unlinked=caseNumber&&data.cases.find(item=>item.clientId===clientId&&item.id!==caseId&&!item.portalSource&&item.caseNumber.toLowerCase()===caseNumber.toLowerCase());
  if(unlinked)throw new Error('An existing assignment has this case number. Select it under “Link an existing assignment” or review it before importing.');
  for(const name of ['deadline','courtDate','assignedOn'])if(fields[name]&&daysUntil(fields[name])===null)throw new Error('Review the '+name+' date.');
  const values={};for(const [key,max] of Object.entries({caseNumber:160,party:200,address:400,plaintiff:200,court:160,county:120,state:80,documentType:400,notes:4000,deadline:10,courtDate:10,assignedOn:10}))values[key]=text(fields[key],max);
